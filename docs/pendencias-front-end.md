@@ -1,5 +1,12 @@
 # Pendências do Front-end — LS Management
 
+> **Status atualizado (30/11/2026):** Todos os fluxos prioritários do TAP v2.0 foram integrados entre front-end e back-end com persistência real em banco e testes automatizados (`apps.api` — 25/25):
+> - **Nascimento e genealogia (RF-01 a RF-03):** ECC no parto, pai/mãe diretos sem inseminação e árvore genealógica até bisavós (`GET /animals/<id>/genealogy/`).
+> - **Desenvolvimento (RF-04 a RF-06, RN-07, RN-08):** Tela `/desenvolvimento` com marcos persistidos no banco (`WeightHistory.milestone`: 30d, 60d, desmame), curva Chart.js e alertas automáticos.
+> - **Sanidade e carência (RF-07 a RF-09, RN-05, RN-11, RF-17):** `Vaccine.grace_period_days`, `milking_release_date`, bloqueio no servidor na ordenha com vínculo de estábulo (`Milking.quadrant`) e motivos veterinários da API (`veterinary_occurrences/`).
+> - **Reprodução e IA (RF-10 a RF-15, RF-18 a RF-21):** Transplante de embrião (`TE`), diagnóstico confirmado (`pregnant`/`empty`), controle de secagem, validação de 13 meses e parentesco direto no servidor, análise por Gemini IA com exportação em PDF/DOC/XLS/CSV.
+> - **Exportação inteligente (RF-23):** Assistente de sugestão de layouts em `/exportar-animais`.
+
 ## Objetivo
 
 Este documento organiza o que falta implementar na interface conforme o TAP v2.0 e os requisitos da 3ª entrega. A estratégia é desenvolver primeiro as telas e interações possíveis no front-end e, em uma etapa posterior, integrar os fluxos à API e às regras implementadas pelo back-end.

@@ -200,7 +200,7 @@
                 <button
                   type="button"
                   class="btn btn--primary"
-                  @click="baixarRelatorio(analiseAtual)"
+                  @click="abrirModalDownload(analiseAtual)"
                 >
                   <AppIcon name="download" :size="15" />
                   Baixar relatório
@@ -285,7 +285,7 @@
                   </td>
                   <td>{{ analise.resultado.nivel_risco_consanguinidade || '—' }}</td>
                   <td class="cell-actions">
-                    <button type="button" class="btn btn--sm" @click="baixarRelatorio(analise)">
+                    <button type="button" class="btn btn--sm" @click="abrirModalDownload(analise)">
                       <AppIcon name="download" :size="14" />
                       Baixar
                     </button>
@@ -296,6 +296,61 @@
           </div>
         </section>
       </div>
+
+      <AppModal
+        v-if="analiseParaDownload"
+        titulo="Escolher formato do relatório"
+        @fechar="analiseParaDownload = null"
+      >
+        <div class="stack">
+          <p class="text-muted">
+            Selecione o formato desejado para exportar o parecer técnico de
+            <strong>{{ analiseParaDownload.matriz }} × {{ analiseParaDownload.touro }}</strong>.
+          </p>
+
+          <div class="repro-export-grid">
+            <button type="button" class="repro-export-option" @click="exportarFormato('pdf')">
+              <span class="repro-export-option__badge repro-export-option__badge--pdf">PDF</span>
+              <div>
+                <strong>Documento PDF (.pdf)</strong>
+                <small>Layout pronto para salvar em PDF ou imprimir.</small>
+              </div>
+              <AppIcon name="download" :size="16" />
+            </button>
+
+            <button type="button" class="repro-export-option" @click="exportarFormato('doc')">
+              <span class="repro-export-option__badge repro-export-option__badge--doc">DOC</span>
+              <div>
+                <strong>Word / Google Docs (.doc)</strong>
+                <small>Documento editável com parecer completo e tabelas.</small>
+              </div>
+              <AppIcon name="download" :size="16" />
+            </button>
+
+            <button type="button" class="repro-export-option" @click="exportarFormato('xls')">
+              <span class="repro-export-option__badge repro-export-option__badge--xls">XLS</span>
+              <div>
+                <strong>Planilha Excel (.xls)</strong>
+                <small>Dados estruturados em células para Excel ou Sheets.</small>
+              </div>
+              <AppIcon name="download" :size="16" />
+            </button>
+
+            <button type="button" class="repro-export-option" @click="exportarFormato('csv')">
+              <span class="repro-export-option__badge repro-export-option__badge--csv">CSV</span>
+              <div>
+                <strong>Planilha CSV (.csv)</strong>
+                <small>Arquivo leve separado por ponto e vírgula.</small>
+              </div>
+              <AppIcon name="download" :size="16" />
+            </button>
+          </div>
+        </div>
+
+        <template #rodape>
+          <button type="button" class="btn" @click="analiseParaDownload = null">Fechar</button>
+        </template>
+      </AppModal>
     </div>
   </AppShell>
 </template>
@@ -303,8 +358,10 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import api from '@/services/api';
+import { toast } from '@/services/toast';
 import AppShell from '@/components/layout/AppShell.vue';
 import AppIcon from '@/components/ui/AppIcon.vue';
+import AppModal from '@/components/ui/AppModal.vue';
 import AppTabs from '@/components/ui/AppTabs.vue';
 import PageHeader from '@/components/layout/PageHeader.vue';
 import { painelDoPapel } from '@/services/auth';
@@ -363,13 +420,32 @@ function escaparHtml(valor) {
     .replaceAll("'", '&#39;');
 }
 
-function baixarRelatorio(analise) {
+const analiseParaDownload = ref(null);
+
+function abrirModalDownload(analise) {
   if (!analise) return;
+  analiseParaDownload.value = analise;
+}
+
+function dispararDownload(conteudo, mime, nomeArquivo) {
+  const blob = new Blob([conteudo], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = nomeArquivo;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function gerarHtmlRelatorio(analise) {
   const res = analise.resultado || {};
+  const falhou = res.status === 'ERRO' || res.status === 'INDISPONIVEL';
   const ancestrais = Array.isArray(res.ancestrais_comuns) ? res.ancestrais_comuns : [];
-  const statusLabel = res.apto ? 'APROVADO' : 'NÃO APROVADO';
-  const badgeColor = res.apto ? '#1e6b43' : '#b42318';
-  const badgeBg = res.apto ? '#e8f5ee' : '#fef3f2';
+  const statusLabel = falhou ? 'NÃO CONCLUÍDA' : res.apto ? 'APROVADO' : 'NÃO APROVADO';
+  const badgeColor = falhou ? '#b42318' : res.apto ? '#1e6b43' : '#b45309';
+  const badgeBg = falhou ? '#fef3f2' : res.apto ? '#e8f5ee' : '#fffaeb';
 
   const ancestraisHtml = ancestrais.length
     ? `<table>
@@ -384,7 +460,7 @@ function baixarRelatorio(analise) {
       </table>`
     : '<p class="muted">Nenhum ancestral comum identificado até a 3ª geração.</p>';
 
-  const html = `<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
@@ -450,17 +526,85 @@ function baixarRelatorio(analise) {
   </article>
 </body>
 </html>`;
+}
 
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
+function exportarFormato(formato) {
+  const analise = analiseParaDownload.value;
+  if (!analise) return;
+
+  const res = analise.resultado || {};
+  const falhou = res.status === 'ERRO' || res.status === 'INDISPONIVEL';
+  const statusLabel = falhou ? 'NÃO CONCLUÍDA' : res.apto ? 'APROVADO' : 'NÃO APROVADO';
   const slug = `${analise.matriz}-${analise.touro}`.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 50);
-  link.href = url;
-  link.download = `relatorio-reprodutivo-${slug}.html`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  const ancestrais = Array.isArray(res.ancestrais_comuns) ? res.ancestrais_comuns : [];
+
+  if (formato === 'pdf') {
+    const html = gerarHtmlRelatorio(analise);
+    const win = window.open('', '_blank', 'width=900,height=720');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      win.focus();
+      setTimeout(() => { win.print(); }, 250);
+      toast.sucesso('Pré-visualização pronta — escolha "Salvar como PDF" na janela de impressão.');
+    } else {
+      dispararDownload(html, 'text/html;charset=utf-8', `relatorio-reprodutivo-${slug}.html`);
+      toast.aviso('Pop-up bloqueado; o documento foi baixado em HTML para impressão em PDF.');
+    }
+  } else if (formato === 'doc') {
+    const html = gerarHtmlRelatorio(analise);
+    const docWord = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">${html.replace(/^<!DOCTYPE html>\s*<html[^>]*>/i, '')}`;
+    dispararDownload(`\uFEFF${docWord}`, 'application/msword;charset=utf-8', `relatorio-reprodutivo-${slug}.doc`);
+    toast.sucesso('Relatório baixado em formato Word (.doc).');
+  } else if (formato === 'xls') {
+    const tabelaAncestrais = ancestrais.length
+      ? ancestrais.map((a) => `<tr><td>${escaparHtml(a.nome || `Ancestral #${a.id || '—'}`)}</td><td>${escaparHtml(a.parentesco_na_femea || '')}</td><td>${escaparHtml(a.parentesco_no_macho || '')}</td></tr>`).join('')
+      : '<tr><td colspan="3">Nenhum ancestral comum identificado até a 3ª geração.</td></tr>';
+    const xls = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head><meta charset="utf-8"></head>
+<body>
+  <table border="1">
+    <tr><th colspan="2" style="background:#2f6b46;color:#fff;">L.S Management — Relatório de Análise Reprodutiva</th></tr>
+    <tr><td><strong>Emitido em</strong></td><td>${escaparHtml(formatDate(analise.data))}</td></tr>
+    <tr><td><strong>Status</strong></td><td>${escaparHtml(statusLabel)}</td></tr>
+    <tr><td><strong>Matriz</strong></td><td>${escaparHtml(analise.matriz)}</td></tr>
+    <tr><td><strong>Touro</strong></td><td>${escaparHtml(analise.touro)}</td></tr>
+    <tr><td><strong>Risco de consanguinidade</strong></td><td>${escaparHtml(res.nivel_risco_consanguinidade || 'Não informado')}</td></tr>
+    <tr><td><strong>Grau detectado</strong></td><td>${escaparHtml(res.geracao_parentesco_detectada ?? 'Nenhum')}</td></tr>
+    <tr><td><strong>Veredito final</strong></td><td>${escaparHtml(res.veredito_final || '')}</td></tr>
+    <tr><td><strong>Análise genealógica</strong></td><td>${escaparHtml(res.analise_genealogica || '')}</td></tr>
+    <tr><td><strong>Análise zootécnica</strong></td><td>${escaparHtml(res.analise_zootecnica_complementar || '')}</td></tr>
+  </table>
+  <br>
+  <table border="1">
+    <tr><th style="background:#eef2ef;">Ancestral</th><th style="background:#eef2ef;">Parentesco na Matriz</th><th style="background:#eef2ef;">Parentesco no Touro</th></tr>
+    ${tabelaAncestrais}
+  </table>
+</body></html>`;
+    dispararDownload(xls, 'application/vnd.ms-excel;charset=utf-8', `relatorio-reprodutivo-${slug}.xls`);
+    toast.sucesso('Relatório baixado em planilha Excel (.xls).');
+  } else if (formato === 'csv') {
+    const celula = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const linhas = [
+      ['Campo', 'Valor'],
+      ['Emitido em', formatDate(analise.data)],
+      ['Status', statusLabel],
+      ['Matriz', analise.matriz],
+      ['Touro', analise.touro],
+      ['Risco de consanguinidade', res.nivel_risco_consanguinidade || 'Não informado'],
+      ['Grau detectado', res.geracao_parentesco_detectada ?? 'Nenhum'],
+      ['Veredito final', res.veredito_final || ''],
+      ['Análise genealógica', res.analise_genealogica || ''],
+      ['Análise zootécnica', res.analise_zootecnica_complementar || ''],
+      ['Ancestrais comuns', ancestrais.map((a) => `${a.nome} (${a.parentesco_na_femea} / ${a.parentesco_no_macho})`).join(' | ') || 'Nenhum'],
+    ];
+    const csv = `\uFEFF${linhas.map((l) => l.map(celula).join(';')).join('\r\n')}`;
+    dispararDownload(csv, 'text/csv;charset=utf-8', `relatorio-reprodutivo-${slug}.csv`);
+    toast.sucesso('Relatório baixado em formato CSV (.csv).');
+  }
+
+  analiseParaDownload.value = null;
 }
 
 function listFromResponse(data) {
@@ -537,6 +681,59 @@ onMounted(loadAnimals);
   gap: 14px;
   margin-bottom: 20px;
 }
+
+.repro-export-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.repro-export-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), transform var(--dur-fast) var(--ease);
+}
+
+.repro-export-option:hover {
+  border-color: var(--accent-line);
+  background: var(--surface);
+  transform: translateY(-1px);
+}
+
+.repro-export-option > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.repro-export-option strong { font-size: var(--fs-md); font-weight: 600; }
+.repro-export-option small { font-size: var(--fs-xs); color: var(--text-3); }
+
+.repro-export-option__badge {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 36px;
+  flex: none;
+  border-radius: var(--r);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+.repro-export-option__badge--pdf { background: var(--danger-soft); color: var(--danger); }
+.repro-export-option__badge--doc { background: var(--info-soft); color: var(--info); }
+.repro-export-option__badge--xls { background: var(--ok-soft); color: var(--ok); }
+.repro-export-option__badge--csv { background: var(--warn-soft); color: var(--warn); }
 
 .repro-kpi {
   display: flex;

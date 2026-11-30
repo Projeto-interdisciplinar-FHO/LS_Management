@@ -12,6 +12,8 @@
 -->
 <template>
   <div class="shell">
+    <a href="#conteudo-principal" class="skip-link">Pular para o conteúdo principal</a>
+
     <button
       v-if="gavetaAberta"
       type="button"
@@ -100,14 +102,41 @@
           <AppIcon :name="gavetaAberta ? 'close' : 'menu'" :size="18" />
         </button>
         <div class="bar__context">
-          <strong>{{ tituloPagina }}</strong>
-          <span>Gestão integrada do rebanho</span>
+          <nav v-if="breadcrumbs.length > 1" class="bar__breadcrumbs" aria-label="Navegação estrutural">
+            <template v-for="(crumb, idx) in breadcrumbs" :key="crumb.label">
+              <RouterLink v-if="crumb.to && idx < breadcrumbs.length - 1" :to="crumb.to" class="bar__crumb-link">
+                {{ crumb.label }}
+              </RouterLink>
+              <span v-else class="bar__crumb-current" aria-current="page">{{ crumb.label }}</span>
+              <span v-if="idx < breadcrumbs.length - 1" class="bar__crumb-sep" aria-hidden="true">/</span>
+            </template>
+          </nav>
+          <strong v-else>{{ tituloPagina }}</strong>
+          <span v-if="breadcrumbs.length <= 1">Gestão integrada do rebanho</span>
+        </div>
+
+        <div class="bar__actions">
+          <button
+            type="button"
+            class="bar__search-trigger"
+            aria-label="Busca rápida (Ctrl+K)"
+            @click="buscaGlobalAberta = true"
+          >
+            <AppIcon name="search" :size="15" />
+            <span class="bar__search-placeholder">Buscar animal ou tela...</span>
+            <kbd class="bar__search-kbd">Ctrl K</kbd>
+          </button>
         </div>
       </header>
-      <main>
+      <main id="conteudo-principal" tabindex="-1">
         <slot />
       </main>
     </div>
+
+    <CommandPalette
+      :aberto="buscaGlobalAberta"
+      @fechar="buscaGlobalAberta = false"
+    />
   </div>
 </template>
 
@@ -115,6 +144,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/ui/AppIcon.vue';
+import CommandPalette from '@/components/ui/CommandPalette.vue';
 import { ehAdministrador, limparSessao, nome, painelDoPapel, papel } from '@/services/auth';
 import { temaAtual, alternarTema as trocarTema } from '@/services/theme';
 
@@ -124,6 +154,7 @@ const route = useRoute();
 const aberto = ref(null);
 const contaAberta = ref(false);
 const gavetaAberta = ref(false);
+const buscaGlobalAberta = ref(false);
 
 const tema = temaAtual;
 const rotuloTema = computed(() => (tema.value === 'dark' ? 'Usar tema claro' : 'Usar tema escuro'));
@@ -228,21 +259,42 @@ watch(
 const titulosPagina = {
   'dashboard-adm': 'Painel Principal',
   'dashboard-op': 'Painel Principal',
-  'animal-list': 'Lista de Animais',
-  'animal-detail': 'Ficha do Animal',
+  'animal-list': 'Animais',
+  'animal-create': 'Novo animal',
+  'animal-edit': 'Editar animal',
+  'animal-detail': 'Ficha do animal',
+  'estabulos': 'Estábulos',
+  'racas': 'Raças',
+  'vacinas': 'Vacinas',
+  'dashboard-alimentacao': 'Alimentos',
   'inseminacoes': 'Inseminações',
   'analise-reprodutiva': 'Análise reprodutiva & IA',
   'nascimento-genealogia': 'Nascimentos & genealogia',
   'lancamento-leite': 'Ordenha (Produção)',
+  'lancamento-alimentacao': 'Alimentação',
   'saude': 'Saúde & Vacinas',
   'manejo': 'Manejo',
   'desenvolvimento': 'Desenvolvimento',
   'pesagem': 'Pesagem',
+  'veterinario': 'Veterinário',
   'exportar-animais': 'Exportação / Importação',
   'relatorios': 'Relatórios',
   'usuarios': 'Usuários',
 };
 const tituloPagina = computed(() => titulosPagina[route.name] || 'Gestão do Rebanho');
+
+const breadcrumbs = computed(() => {
+  const nomeRota = route.name;
+  if (!nomeRota || nomeRota === 'dashboard-adm' || nomeRota === 'dashboard-op') {
+    return [{ label: 'Painel Principal' }];
+  }
+  const trilha = [{ label: 'Painel', to: painel.value }];
+  if (['animal-create', 'animal-edit', 'animal-detail'].includes(nomeRota)) {
+    trilha.push({ label: 'Animais', to: '/animais' });
+  }
+  trilha.push({ label: tituloPagina.value });
+  return trilha;
+});
 
 function alternar(rotulo) {
   aberto.value = aberto.value === rotulo ? null : rotulo;
@@ -254,7 +306,18 @@ function fecharTudo() {
 }
 
 function aoTeclar(evento) {
-  if (evento.key === 'Escape') fecharTudo();
+  if ((evento.ctrlKey || evento.metaKey) && evento.key.toLowerCase() === 'k') {
+    evento.preventDefault();
+    buscaGlobalAberta.value = !buscaGlobalAberta.value;
+    return;
+  }
+  if (evento.key === 'Escape') {
+    if (buscaGlobalAberta.value) {
+      buscaGlobalAberta.value = false;
+      return;
+    }
+    fecharTudo();
+  }
 }
 
 function sair() {
@@ -424,7 +487,59 @@ onBeforeUnmount(() => {
 .bar__context { display: grid; min-width: 0; gap: 2px; }
 .bar__context strong { font-size: var(--fs-lg); font-weight: 600; }
 .bar__context span { color: var(--text-3); font-size: var(--fs-xs); }
+.bar__breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--fs-sm);
+}
+.bar__crumb-link {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.bar__crumb-link:hover { color: var(--accent); text-decoration: none; }
+.bar__crumb-sep { color: var(--text-3); font-size: var(--fs-xs); }
+.bar__crumb-current { color: var(--text); font-weight: 600; }
 .bar__actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.bar__search-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 10px 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.bar__search-trigger:hover {
+  border-color: var(--accent-line);
+  background: var(--surface);
+  color: var(--text);
+}
+.bar__search-placeholder {
+  white-space: nowrap;
+}
+.bar__search-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+@media (max-width: 640px) {
+  .bar__search-placeholder,
+  .bar__search-kbd { display: none; }
+  .bar__search-trigger { padding: 0 10px; }
+}
 .bar__actions .dashboard__action-menu { position: relative; }
 .bar__actions .dashboard__action-popover {
   position: absolute;
@@ -476,15 +591,13 @@ onBeforeUnmount(() => {
   width: 28px;
   height: 28px;
   border-radius: var(--r);
-  background: var(--accent);
-  color: #fff;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
 }
-
-:root[data-theme='dark'] .brand__mark { color: #0c1410; }
 
 .brand__text { display: flex; flex-direction: column; line-height: 1.2; }
 

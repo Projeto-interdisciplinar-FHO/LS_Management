@@ -1,24 +1,40 @@
 <template>
   <AppShell>
     <div class="page">
-      <PageHeader
-        titulo="Saúde e vacinação"
-        descricao="Controle de reforços: o que venceu, o que vence na semana e o que está em dia."
-        voltar-rotulo="Painel"
-        :voltar-para="painel"
-      >
-        <template #acoes>
-          <RouterLink to="/vacinacao" class="btn btn--primary">
-            <AppIcon name="plus" :size="15" />
-            Registrar vacinação
-          </RouterLink>
-        </template>
-      </PageHeader>
+      <header class="hero registry-hero">
+        <div class="hero__bg" aria-hidden="true">
+          <img :src="vacinasHero" alt="" class="hero__img">
+          <div class="hero__shade"></div>
+        </div>
+        <div class="hero__content">
+          <div>
+            <div class="registry-hero__meta">
+              <span class="hero__eyebrow">Sanidade · Vacinação</span>
+              <span class="registry-hero__pill">{{ vaccinations.length }} registro(s)</span>
+            </div>
+            <h1 class="hero__title">Saúde e vacinação</h1>
+            <p class="hero__desc">Controle de reforços: o que venceu, o que vence na semana e o que está em dia.</p>
+          </div>
+        </div>
+      </header>
+
+      <div class="saude-actions">
+        <RouterLink to="/vacinacao" class="btn btn--primary">
+          <AppIcon name="plus" :size="15" />
+          Registrar vacinação
+        </RouterLink>
+      </div>
 
       <div v-if="loading" class="card">
-        <div class="loading">
-          <span class="spinner" aria-hidden="true"></span>
-          Carregando dados de vacinação...
+        <div class="skeleton-table" role="status" aria-busy="true">
+          <span class="visually-hidden">Carregando dados de vacinação...</span>
+          <div v-for="n in 5" :key="n" class="skeleton-table__row" aria-hidden="true">
+            <span class="skeleton skeleton-line skeleton-line--sm"></span>
+            <span class="skeleton skeleton-line"></span>
+            <span class="skeleton skeleton-line skeleton-line--sm"></span>
+            <span class="skeleton skeleton-line skeleton-line--pill"></span>
+            <span class="skeleton skeleton-line skeleton-line--sm"></span>
+          </div>
         </div>
       </div>
 
@@ -70,7 +86,7 @@
           </div>
 
           <div v-else class="table-wrap">
-            <table class="table">
+            <table class="table table--responsive">
               <thead>
                 <tr>
                   <th>Animal</th>
@@ -78,24 +94,35 @@
                   <th>Vacina</th>
                   <th>Aplicada</th>
                   <th>Próxima dose</th>
+                  <th>Carência / Liberação</th>
                   <th>Dosagem</th>
                   <th>Situação</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="vac in filteredVaccinations" :key="vac.id">
-                  <td class="cell-strong truncate" :title="vac.animal_name || '—'">{{ vac.animal_name || '—' }}</td>
-                  <td class="mono">{{ brinco(vac) }}</td>
-                  <td class="truncate" :title="vac.vaccine_name">{{ vac.vaccine_name }}</td>
-                  <td class="mono nowrap">{{ formatDate(vac.vaccination_date) }}</td>
-                  <td class="nowrap">
+                  <td data-label="Animal" class="cell-strong truncate" :title="vac.animal_name || '—'">{{ vac.animal_name || '—' }}</td>
+                  <td data-label="Brinco" class="mono">{{ brinco(vac) }}</td>
+                  <td data-label="Vacina" class="truncate" :title="vac.vaccine_name">{{ vac.vaccine_name }}</td>
+                  <td data-label="Aplicada" class="mono nowrap">{{ formatDate(vac.vaccination_date) }}</td>
+                  <td data-label="Próxima dose" class="nowrap">
                     <span class="mono">{{ formatDate(vac.next_vaccination_date) }}</span>
                     <span v-if="getDaysInfo(vac)" class="prazo" :class="{ 'prazo--vencido': isOverdue(vac) }">
                       {{ getDaysInfo(vac) }}
                     </span>
                   </td>
-                  <td class="mono">{{ vac.dosage }} mL</td>
-                  <td>
+                  <td data-label="Carência" class="nowrap">
+                    <span v-if="vac.in_grace_period" class="badge badge--danger">
+                      <span class="badge__dot"></span>
+                      Em carência até {{ formatDate(vac.milking_release_date) }}
+                    </span>
+                    <span v-else-if="vac.milking_release_date" class="text-muted mono">
+                      Liberada ({{ formatDate(vac.milking_release_date) }})
+                    </span>
+                    <span v-else class="text-muted">Sem carência</span>
+                  </td>
+                  <td data-label="Dosagem" class="mono">{{ vac.dosage }} mL</td>
+                  <td data-label="Situação">
                     <span class="badge" :class="badgeSituacao(vac)">
                       <span class="badge__dot"></span>
                       {{ getStatusLabel(vac) }}
@@ -115,12 +142,10 @@
 import { ref, onMounted, computed } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '@/services/api';
-import { painelDoPapel } from '@/services/auth';
 import AppShell from '@/components/layout/AppShell.vue';
 import AppIcon from '@/components/ui/AppIcon.vue';
-import PageHeader from '@/components/layout/PageHeader.vue';
+import vacinasHero from '@/assets/images/vacinas-hero.jpg';
 
-const painel = computed(() => painelDoPapel());
 const route = useRoute();
 
 const loading = ref(true);
@@ -259,6 +284,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.saude-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 16px;
+}
+
 .stat--alerta {
   border-color: var(--danger-line);
   background: var(--danger-soft);

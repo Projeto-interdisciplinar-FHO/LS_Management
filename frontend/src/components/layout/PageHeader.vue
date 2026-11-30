@@ -4,8 +4,8 @@
   medidas e pesos ligeiramente diferentes em cada arquivo.
 -->
 <template>
-  <header class="page__head">
-    <div>
+  <header class="page__head page__head--panel">
+    <div class="page__head-copy">
       <button type="button" v-if="voltar" class="voltar" @click="aoVoltar">
         <AppIcon name="arrow-left" :size="14" />
         <span>{{ voltarRotulo }}</span>
@@ -43,11 +43,24 @@ function aoVoltar() {
 </script>
 
 <style scoped>
+.page__head--panel {
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  margin-bottom: 22px;
+}
+
+.page__head-copy {
+  min-width: 0;
+}
+
 .voltar {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   padding: 0;
   border: 0;
   background: none;
@@ -58,5 +71,5 @@ function aoVoltar() {
   transition: color var(--dur) var(--ease);
 }
 
-.voltar:hover { color: var(--text); }
+.voltar:hover { color: var(--accent); }
 </style>

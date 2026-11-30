@@ -2,6 +2,7 @@ from django.db import transaction
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from rest_framework import status, viewsets
+from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.health.animal_health.models import AnimalHealth, VeterinaryOccurrence
@@ -95,6 +96,67 @@ class CowViewSet(AnimalExportMixin, QuerysetViewSet):
             Insemination.objects.filter(mother=instance).delete()
             instance.delete()
 
+    @action(detail=True, methods=["get"], url_path="genealogy")
+    def genealogy(self, request, pk=None):
+        """Retorna a árvore genealógica do animal até 3 gerações (pais, avós e bisavós)."""
+        cow = self.get_object()
+
+        def serialize_bull(bull):
+            if not bull:
+                return None
+            return {
+                "id": bull.id,
+                "type": "bull",
+                "name": bull.name,
+                "register_number": bull.register_number,
+                "breed": bull.breed.name if bull.breed_id else None,
+                "mother": None,
+                "father": None,
+            }
+
+        def serialize_cow_tree(animal, depth=0, visited=None):
+            if not animal:
+                return None
+            visited = set(visited or set())
+            node = {
+                "id": animal.id,
+                "type": "cow",
+                "name": animal.name,
+                "register_number": animal.register_number,
+                "breed": animal.breed.name if animal.breed_id else None,
+                "birth_date": animal.birth.date.isoformat() if animal.birth_id and animal.birth.date else None,
+                "birth_weight": float(animal.birth.weight) if animal.birth_id and animal.birth.weight is not None else None,
+                "birth_ecc": float(animal.birth.ecc) if animal.birth_id and animal.birth.ecc is not None else None,
+                "mother": None,
+                "father": None,
+            }
+            if depth >= 3 or animal.id in visited or not animal.birth_id:
+                return node
+
+            visited.add(animal.id)
+            birth = (
+                Birth.objects.select_related(
+                    "mother__breed",
+                    "mother__birth",
+                    "father__breed",
+                    "insemination__mother__breed",
+                    "insemination__mother__birth",
+                    "insemination__father__breed",
+                )
+                .filter(pk=animal.birth_id)
+                .first()
+            )
+            if not birth:
+                return node
+
+            mother_obj = birth.mother or (birth.insemination.mother if birth.insemination_id else None)
+            father_obj = birth.father or (birth.insemination.father if birth.insemination_id else None)
+            node["mother"] = serialize_cow_tree(mother_obj, depth + 1, visited)
+            node["father"] = serialize_bull(father_obj)
+            return node
+
+        return Response(serialize_cow_tree(cow, depth=0))
+
 
 class MovementTypeViewSet(QuerysetViewSet):
     queryset = MovementType.objects.all()
@@ -117,7 +179,7 @@ class InseminationViewSet(QuerysetViewSet):
 
 
 class BirthViewSet(QuerysetViewSet):
-    queryset = Birth.objects.select_related("occurrence", "insemination")
+    queryset = Birth.objects.select_related("occurrence", "insemination", "mother", "father")
     serializer_class = BirthSerializer
 
 
@@ -173,7 +235,7 @@ class FeedingPlanViewSet(QuerysetViewSet):
 
 
 class MilkingViewSet(QuerysetViewSet):
-    queryset = Milking.objects.select_related("animal")
+    queryset = Milking.objects.select_related("animal", "quadrant")
     serializer_class = MilkingSerializer
 
 

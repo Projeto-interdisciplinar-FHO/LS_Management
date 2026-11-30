@@ -271,3 +271,172 @@ class MigrationsDeDadosTests(TestCase):
 
     def test_tipos_de_movimentacao_padrao(self):
         self.assertTrue(MovementType.objects.filter(name="Troca de pasto").exists())
+
+
+class RegrasNegocioTAPTests(BaseAPITestCase):
+    def setUp(self):
+        super().setUp()
+        self.autenticar(self.admin)
+        self.vaca = Cow.objects.create(name="Vaca Teste TAP", breed=self.raca, register_number=8801)
+
+    def test_carencia_vacinal_bloqueia_ordenha_e_libera_apos_prazo(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.herd.quadrants.models import Quadrant
+
+        quadrant = Quadrant.objects.create(name="Sala de Ordenha 1", max_animals=30, area=10, description="Ordenha")
+        vacina = Vaccine.objects.create(name="Aftosa Carencia", grace_period_days=7)
+        hoje = timezone.localdate()
+
+        vac_res = self.client.post("/vaccinations/", {
+            "animal": self.vaca.id,
+            "vaccine": vacina.id,
+            "dosage": "5.00",
+            "vaccination_date": hoje.isoformat(),
+        }, format="json")
+        self.assertEqual(vac_res.status_code, 201)
+        self.assertTrue(vac_res.data["in_grace_period"])
+        self.assertEqual(vac_res.data["milking_release_date"], (hoje + timedelta(days=7)).isoformat())
+
+        # Bloqueia ordenha dentro da carência
+        bloqueada = self.client.post("/milk_production_history/", {
+            "animal": self.vaca.id,
+            "quadrant": quadrant.id,
+            "milk_production": "18.50",
+            "production_date": (hoje + timedelta(days=3)).isoformat(),
+        }, format="json")
+        self.assertEqual(bloqueada.status_code, 400)
+        self.assertIn("carência", str(bloqueada.data).lower())
+
+        # Libera ordenha na data de liberação e persiste estábulo
+        liberada = self.client.post("/milk_production_history/", {
+            "animal": self.vaca.id,
+            "quadrant": quadrant.id,
+            "milk_production": "18.50",
+            "production_date": (hoje + timedelta(days=7)).isoformat(),
+        }, format="json")
+        self.assertEqual(liberada.status_code, 201)
+        self.assertEqual(liberada.data["quadrant"], quadrant.id)
+
+    def test_reproducao_te_diagnostico_secagem_idade_e_parentesco(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.herd.cattle.models import Bull
+        from apps.reproduction.models import Birth, BirthOccurrence
+
+        touro = Bull.objects.create(name="Touro Alpha", breed=self.raca, register_number=9001, active=True)
+        ocorr = BirthOccurrence.objects.create(description="Parto normal")
+        hoje = timezone.localdate()
+
+        # Bezerra com 6 meses -> bloqueada pela regra de 13 meses
+        nasc_jovem = Birth.objects.create(occurrence=ocorr, date=hoje - timedelta(days=180), weight="38.00", father=touro)
+        novilha = Cow.objects.create(name="Novilha Jovem", breed=self.raca, register_number=9002, birth=nasc_jovem)
+
+        res_jovem = self.client.post("/inseminations/", {
+            "mother": novilha.id,
+            "father": touro.id,
+            "date": hoje.isoformat(),
+            "method": "IA",
+        }, format="json")
+        self.assertEqual(res_jovem.status_code, 400)
+        self.assertIn("13 meses", str(res_jovem.data))
+
+        # Filha adulta do Touro Alpha -> bloqueada por parentesco direto
+        nasc_adulta = Birth.objects.create(occurrence=ocorr, date=hoje - timedelta(days=500), weight="40.00", father=touro)
+        filha = Cow.objects.create(name="Filha Adulta", breed=self.raca, register_number=9003, birth=nasc_adulta)
+        res_parentesco = self.client.post("/inseminations/", {
+            "mother": filha.id,
+            "father": touro.id,
+            "date": hoje.isoformat(),
+            "method": "TE",
+        }, format="json")
+        self.assertEqual(res_parentesco.status_code, 400)
+        self.assertIn("parentesco", str(res_parentesco.data).lower())
+
+        # Transplante de embrião válido + diagnóstico + secagem
+        te_res = self.client.post("/inseminations/", {
+            "mother": self.vaca.id,
+            "father": touro.id,
+            "date": hoje.isoformat(),
+            "method": "TE",
+        }, format="json")
+        self.assertEqual(te_res.status_code, 201)
+        self.assertEqual(te_res.data["method"], "TE")
+        insem_id = te_res.data["id"]
+
+        # Secagem sem prenhez confirmada deve falhar
+        sec_erro = self.client.patch(f"/inseminations/{insem_id}/", {
+            "drying_date": hoje.isoformat(),
+            "dry_off_completed": True,
+        }, format="json")
+        self.assertEqual(sec_erro.status_code, 400)
+
+        # Confirma prenhez e registra secagem
+        diag_res = self.client.patch(f"/inseminations/{insem_id}/", {
+            "pregnancy_status": "pregnant",
+            "diagnosis_date": hoje.isoformat(),
+        }, format="json")
+        self.assertEqual(diag_res.status_code, 200)
+        self.assertIsNotNone(diag_res.data["expected_calving_date"])
+
+        sec_ok = self.client.patch(f"/inseminations/{insem_id}/", {
+            "drying_date": hoje.isoformat(),
+            "dry_off_completed": True,
+        }, format="json")
+        self.assertEqual(sec_ok.status_code, 200)
+        self.assertTrue(sec_ok.data["dry_off_completed"])
+
+    def test_nascimento_ecc_pais_diretos_e_genealogia_3_geracoes(self):
+        from django.utils import timezone
+        from apps.herd.cattle.models import Bull
+        from apps.reproduction.models import BirthOccurrence
+
+        touro = Bull.objects.create(name="Touro Beta", breed=self.raca, register_number=9101, active=True)
+        ocorr = BirthOccurrence.objects.create(description="Normal")
+        hoje = timezone.localdate()
+
+        # ECC fora do intervalo 1-5 deve falhar
+        ecc_invalido = self.client.post("/births/", {
+            "occurrence": ocorr.id,
+            "date": hoje.isoformat(),
+            "weight": "41.00",
+            "ecc": "6.0",
+            "mother": self.vaca.id,
+            "father": touro.id,
+        }, format="json")
+        self.assertEqual(ecc_invalido.status_code, 400)
+
+        # Nascimento válido com pais diretos + ECC
+        nasc_ok = self.client.post("/births/", {
+            "occurrence": ocorr.id,
+            "date": hoje.isoformat(),
+            "weight": "41.00",
+            "ecc": "3.5",
+            "mother": self.vaca.id,
+            "father": touro.id,
+        }, format="json")
+        self.assertEqual(nasc_ok.status_code, 201)
+        filha = Cow.objects.create(
+            name="Bezerra ECC",
+            breed=self.raca,
+            register_number=9102,
+            birth_id=nasc_ok.data["id"],
+        )
+
+        # Endpoint de genealogia retorna mãe e pai resolvidos
+        gen_res = self.client.get(f"/animals/{filha.id}/genealogy/")
+        self.assertEqual(gen_res.status_code, 200)
+        self.assertEqual(gen_res.data["mother"]["id"], self.vaca.id)
+        self.assertEqual(gen_res.data["father"]["id"], touro.id)
+        self.assertEqual(gen_res.data["birth_ecc"], 3.5)
+
+    def test_pesagem_persiste_milestone(self):
+        from django.utils import timezone
+        res = self.client.post("/weight_history/", {
+            "animal": self.vaca.id,
+            "weight": "92.50",
+            "weighing_date": timezone.localdate().isoformat(),
+            "milestone": "d60",
+        }, format="json")
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(res.data["milestone"], "d60")

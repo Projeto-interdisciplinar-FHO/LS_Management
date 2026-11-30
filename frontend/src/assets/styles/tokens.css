@@ -15,8 +15,8 @@
 
   /* Texto */
   --text:          #1a1c19;
-  --text-2:        #5c605a;
-  --text-3:        #8a8f87;
+  --text-2:        #525750;
+  --text-3:        #636960;
   --text-invert:   #ffffff;
 
   /* Acento: verde de pasto dessaturado. Um só, usado com parcimônia. */
@@ -82,46 +82,50 @@
 }
 
 :root[data-theme='dark'] {
-  --bg:            #131412;
-  --surface:       #1a1c19;
-  --surface-2:     #1f221e;
-  --surface-3:     #272a25;
-  --line:          #2d302b;
-  --line-strong:   #3c403a;
+  /* Modo escuro profundo (inspirado em Linear / Vercel / Supabase):
+     fundo obsidian real, superfícies com degraus nítidos e bordas hairline. */
+  --bg:            #090b0a;
+  --surface:       #111413;
+  --surface-2:     #161b19;
+  --surface-3:     #1f2623;
+  --line:          #232a27;
+  --line-strong:   #343e39;
 
-  --text:          #eceee9;
-  --text-2:        #a4a99f;
-  --text-3:        #7c8278;
-  --text-invert:   #131412;
+  --text:          #f3f6f4;
+  --text-2:        #a4afa9;
+  --text-3:        #7f8b85;
+  --text-invert:   #090b0a;
 
-  --accent:        #7cc396;
-  --accent-hover:  #93d2a9;
-  --accent-soft:   #1c2b21;
-  --accent-line:   #2f4a39;
+  /* Esmeralda luminoso para leitura e destaque sobre fundo escuro */
+  --accent:        #34d399;
+  --accent-hover:  #4ade80;
+  --accent-soft:   rgba(52, 211, 153, 0.12);
+  --accent-line:   rgba(52, 211, 153, 0.32);
 
-  --btn-primary-bg:       #4f9e70;
-  --btn-primary-bg-hover: #5eb280;
-  --btn-primary-fg:       #0c1410;
+  /* Botão primário em verde profundo com texto branco nítido */
+  --btn-primary-bg:       #1e8755;
+  --btn-primary-bg-hover: #249e64;
+  --btn-primary-fg:       #ffffff;
 
-  --danger:        #f28b80;
-  --danger-soft:   #2c1c1a;
-  --danger-line:   #4a2c28;
-  --warn:          #dda455;
-  --warn-soft:     #2a2317;
-  --warn-line:     #453a22;
-  --info:          #8fb5f5;
-  --info-soft:     #1a2233;
-  --info-line:     #2c3a55;
-  --ok:            #7cc396;
-  --ok-soft:       #1c2b21;
-  --ok-line:       #2f4a39;
+  --danger:        #f87171;
+  --danger-soft:   rgba(248, 113, 113, 0.13);
+  --danger-line:   rgba(248, 113, 113, 0.34);
+  --warn:          #fbbf24;
+  --warn-soft:     rgba(251, 191, 36, 0.13);
+  --warn-line:     rgba(251, 191, 36, 0.34);
+  --info:          #60a5fa;
+  --info-soft:     rgba(96, 165, 250, 0.13);
+  --info-line:     rgba(96, 165, 250, 0.34);
+  --ok:            #34d399;
+  --ok-soft:       rgba(52, 211, 153, 0.13);
+  --ok-line:       rgba(52, 211, 153, 0.34);
 
-  --focus:         #7cc396;
-  --focus-ring:    0 0 0 3px rgba(124, 195, 150, 0.25);
+  --focus:         #34d399;
+  --focus-ring:    0 0 0 3px rgba(52, 211, 153, 0.28);
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.6);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.6);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.65);
+  --shadow-lg: 0 22px 48px rgba(0, 0, 0, 0.8);
 
   color-scheme: dark;
 }
@@ -148,7 +152,8 @@
 }
 
 :root[data-theme='dark'] {
-  --grad-accent: linear-gradient(135deg, #5fb083 0%, #4f9e70 100%);
-  --shadow-card:  0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 20px -8px rgba(0, 0, 0, 0.5);
-  --shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.4), 0 18px 34px -12px rgba(0, 0, 0, 0.65);
+  --grad-accent: linear-gradient(135deg, #249e64 0%, #19764a 100%);
+  --grad-hero: linear-gradient(100deg, rgba(6, 12, 9, 0.94) 0%, rgba(10, 22, 16, 0.78) 48%, rgba(10, 22, 16, 0.28) 100%);
+  --shadow-card:  0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px -10px rgba(0, 0, 0, 0.75);
+  --shadow-hover: 0 1px 0 rgba(255, 255, 255, 0.07) inset, 0 18px 36px -12px rgba(0, 0, 0, 0.85);
 }

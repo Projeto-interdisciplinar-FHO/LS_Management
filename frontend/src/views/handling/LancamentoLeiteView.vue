@@ -105,7 +105,7 @@
     >
       <form class="milk-form" @submit.prevent="registrarOrdenha">
         <div class="field">
-          <label class="field__label" for="milk-stable">Estábulo (contexto)</label>
+          <label class="field__label" for="milk-stable">Estábulo</label>
           <select id="milk-stable" v-model="form.quadrant" class="select" :disabled="loadingQuadrants || submitting">
             <option value="">Não selecionado</option>
             <option v-for="quadrant in quadrants" :key="quadrant.id" :value="quadrant.id">
@@ -127,7 +127,7 @@
               {{ loadingAnimals ? 'Carregando animais...' : 'Selecione um animal...' }}
             </option>
             <option v-for="animal in animals" :key="animal.id" :value="animal.id">
-              {{ animal.name || 'Sem nome' }} — brinco #{{ animal.register_number }}
+              {{ animal.name || 'Sem nome' }} — brinco #{{ animal.register_number }}{{ carenciaDoAnimal(animal.id) ? ' [EM CARÊNCIA]' : '' }}
             </option>
           </select>
           <span v-if="animalLoadError" class="field__hint" role="alert">{{ animalLoadError }}</span>
@@ -173,11 +173,12 @@
           </div>
         </div>
 
-        <p class="alert alert--warn" role="status">
-          <AppIcon name="info" :size="16" />
+        <p v-if="carenciaSelecionada" class="alert alert--danger" role="alert">
+          <AppIcon name="alert" :size="16" />
           <span>
-            A API atual não vincula o registro a um estábulo nem informa carência sanitária.
-            O estábulo é apenas contexto; confirme a liberação do animal antes da ordenha.
+            <strong>Ordenha bloqueada por carência sanitária:</strong>
+            vacina {{ carenciaSelecionada.vaccine_name || 'aplicada' }} — liberação prevista em
+            <strong>{{ formatarData(carenciaSelecionada.milking_release_date) }}</strong>.
           </span>
         </p>
 
@@ -188,7 +189,7 @@
 
         <footer class="milk-form__actions">
           <button type="button" class="btn" :disabled="submitting" @click="fecharModal">Cancelar</button>
-          <button type="submit" class="btn btn--primary" :disabled="submitting || loadingAnimals || !animals.length || !form.start_time || !form.end_time">
+          <button type="submit" class="btn btn--primary" :disabled="submitting || loadingAnimals || !animals.length || !form.start_time || !form.end_time || Boolean(carenciaSelecionada)">
             {{ submitting ? 'Salvando...' : 'Registrar ordenha' }}
           </button>
         </footer>
@@ -212,6 +213,7 @@ import {
 } from 'chart.js';
 import { Line } from 'vue-chartjs';
 import api from '@/services/api';
+import { toast } from '@/services/toast';
 import AppShell from '@/components/layout/AppShell.vue';
 import AppIcon from '@/components/ui/AppIcon.vue';
 import AppModal from '@/components/ui/AppModal.vue';
@@ -230,6 +232,7 @@ const animals = ref([]);
 const quadrants = ref([]);
 const quadrantLoadError = ref('');
 const registros = ref([]);
+const vacinacoes = ref([]);
 const periodo = ref('todos');
 const formMessage = ref('');
 const formSuccess = ref(false);
@@ -275,11 +278,13 @@ async function carregarDados() {
   loading.value = true;
   loadError.value = '';
   try {
-    const [historico] = await Promise.all([
+    const [historico, vacinasRes] = await Promise.all([
       consultarTodos('milk_production_history/'),
+      consultarTodos('vaccinations/').catch(() => []),
       carregarAnimais(),
     ]);
     registros.value = historico;
+    vacinacoes.value = vacinasRes;
   } catch (error) {
     console.error('Erro ao carregar dados da ordenha:', error);
     loadError.value = apiErrorMessage(error, 'Não foi possível carregar os dados da ordenha.');
@@ -542,7 +547,28 @@ function fecharModal() {
   modal.value = '';
 }
 
+function carenciaDoAnimal(animalId, dataRef = form.value.production_date || dataLocalHoje()) {
+  if (!animalId) return null;
+  const idStr = String(animalId);
+  return vacinacoes.value.find((vac) => {
+    const vacAnimal = String(idAnimal(vac.animal));
+    if (vacAnimal !== idStr || !vac.milking_release_date || !vac.vaccination_date) return false;
+    const inicio = String(vac.vaccination_date).slice(0, 10);
+    const liberacao = String(vac.milking_release_date).slice(0, 10);
+    return dataRef >= inicio && dataRef < liberacao;
+  }) || null;
+}
+
+const carenciaSelecionada = computed(() =>
+  carenciaDoAnimal(form.value.animal, form.value.production_date || dataLocalHoje())
+);
+
 async function registrarOrdenha() {
+  if (carenciaSelecionada.value) {
+    formSuccess.value = false;
+    formMessage.value = `Ordenha bloqueada: animal em carência vacinal até ${formatarData(carenciaSelecionada.value.milking_release_date)}.`;
+    return;
+  }
   if (form.value.end_time <= form.value.start_time) {
     formSuccess.value = false;
     formMessage.value = 'O horário de término deve ser posterior ao horário de início.';
@@ -553,13 +579,15 @@ async function registrarOrdenha() {
   try {
     await api.post('milk_production_history/', {
       animal: Number(form.value.animal),
+      quadrant: form.value.quadrant ? Number(form.value.quadrant) : null,
       milk_production: Number(form.value.milk_production),
       production_date: form.value.production_date,
       start_time: new Date(`${form.value.production_date}T${form.value.start_time}:00`).toISOString(),
       end_time: new Date(`${form.value.production_date}T${form.value.end_time}:00`).toISOString(),
     });
     formSuccess.value = true;
-    formMessage.value = 'Ordenha registrada. Horários enviados; o vínculo com o estábulo não é armazenado pela API atual.';
+    formMessage.value = 'Ordenha registrada com sucesso.';
+    toast.sucesso('Ordenha registrada com sucesso.');
     form.value = { animal: '', quadrant: '', milk_production: '', production_date: dataLocalHoje(), start_time: '', end_time: '' };
     await carregarDados();
     window.setTimeout(() => {

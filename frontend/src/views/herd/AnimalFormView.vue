@@ -308,9 +308,11 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import api from '@/services/api';
+import { confirmar } from '@/services/confirmService';
+import { toast } from '@/services/toast';
 import AppShell from '@/components/layout/AppShell.vue';
 import AppIcon from '@/components/ui/AppIcon.vue';
 import AppTabs from '@/components/ui/AppTabs.vue';
@@ -556,6 +558,8 @@ async function saveAnimal() {
         return;
       }
     }
+    salvouComSucesso.value = true;
+    toast.sucesso(isEdit ? 'Dados do bovino atualizados com sucesso.' : 'Bovino cadastrado com sucesso.');
     router.push('/animais');
   } catch (error) {
     console.error('Erro ao salvar bovino:', error);
@@ -606,6 +610,8 @@ async function saveBull() {
     } else {
       await api.createBull(payload);
     }
+    salvouComSucesso.value = true;
+    toast.sucesso(isEditBull ? 'Dados do touro atualizados com sucesso.' : 'Touro cadastrado com sucesso.');
     router.push({ path: '/animais', query: { aba: 'touros' } });
   } catch (error) {
     console.error('Erro ao salvar touro:', error);
@@ -625,6 +631,8 @@ async function retryMovement() {
     await api.post('animal_movements/', movementPending.value.payload);
     movementPending.value = null;
     partialSuccess.value = '';
+    salvouComSucesso.value = true;
+    toast.sucesso(isEdit ? 'Dados do bovino atualizados com sucesso.' : 'Bovino cadastrado com sucesso.');
     router.push('/animais');
   } catch (error) {
     console.error('Erro ao repetir movimentação do bovino:', error);
@@ -635,9 +643,43 @@ async function retryMovement() {
   }
 }
 
+const salvouComSucesso = ref(false);
+const snapshotInicial = ref('');
+
+function snapshotAtual() {
+  return JSON.stringify({ cow: formData.value, bull: bullForm.value });
+}
+
+const temAlteracoesNaoSalvas = computed(() => (
+  Boolean(snapshotInicial.value)
+  && !salvouComSucesso.value
+  && snapshotAtual() !== snapshotInicial.value
+));
+
+function aoSairDaAba(evento) {
+  if (!temAlteracoesNaoSalvas.value) return;
+  evento.preventDefault();
+  evento.returnValue = '';
+}
+
+onBeforeRouteLeave(async () => {
+  if (!temAlteracoesNaoSalvas.value) return true;
+  return confirmar({
+    titulo: 'Descartar alterações não salvas?',
+    texto: 'Você alterou dados neste formulário e ainda não salvou. Deseja sair mesmo assim?',
+    acao: 'Sair sem salvar',
+  });
+});
+
 onMounted(async () => {
+  window.addEventListener('beforeunload', aoSairDaAba);
   await loadOptions();
   if (isEdit) await loadAnimal();
   else if (isEditBull) await loadBull();
+  snapshotInicial.value = snapshotAtual();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', aoSairDaAba);
 });
 </script>
