@@ -112,24 +112,40 @@
           </template>
 
           <div class="table-wrap">
-            <table class="table">
+            <table class="table table--responsive">
               <thead>
                 <tr>
-                  <th>Brinco</th>
-                  <th>Nome</th>
-                  <th>Estábulo atual</th>
-                  <th>Situação</th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': cowsTable.sortKey.value === 'register_number' }" @click="cowsTable.alternarOrdenacao('register_number')">
+                      Brinco <span class="table__sort-arrow" aria-hidden="true">{{ cowsTable.setaOrdenacao('register_number') }}</span>
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': cowsTable.sortKey.value === 'name' }" @click="cowsTable.alternarOrdenacao('name')">
+                      Nome <span class="table__sort-arrow" aria-hidden="true">{{ cowsTable.setaOrdenacao('name') }}</span>
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': cowsTable.sortKey.value === 'estabulo' }" @click="cowsTable.alternarOrdenacao('estabulo')">
+                      Estábulo atual <span class="table__sort-arrow" aria-hidden="true">{{ cowsTable.setaOrdenacao('estabulo') }}</span>
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': cowsTable.sortKey.value === 'status' }" @click="cowsTable.alternarOrdenacao('status')">
+                      Situação <span class="table__sort-arrow" aria-hidden="true">{{ cowsTable.setaOrdenacao('status') }}</span>
+                    </button>
+                  </th>
                   <th class="cell-actions">Ações</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="animal in visiveis" :key="animal.id">
-                  <td class="mono">#{{ animal.register_number }}</td>
-                  <td class="cell-strong truncate" :title="animal.name || '—'">
+                <tr v-for="animal in cowsTable.paginados.value" :key="animal.id">
+                  <td data-label="Brinco" class="mono">#{{ animal.register_number }}</td>
+                  <td data-label="Nome" class="cell-strong truncate" :title="animal.name || '—'">
                     <RouterLink :to="{ name: 'animal-detail', params: { id: animal.id } }" class="cell-link">{{ animal.name || '—' }}</RouterLink>
                   </td>
-                  <td class="truncate" :title="estabuloAtual(animal.id)">{{ estabuloAtual(animal.id) }}</td>
-                  <td>
+                  <td data-label="Estábulo" class="truncate" :title="estabuloAtual(animal.id)">{{ estabuloAtual(animal.id) }}</td>
+                  <td data-label="Situação">
                     <div class="animal-list__status">
                       <span class="badge" :class="badgeSituacao(animal.status)">
                         <span class="badge__dot"></span>
@@ -148,7 +164,7 @@
                       </button>
                     </div>
                   </td>
-                  <td class="cell-actions">
+                  <td data-label="Ações" class="cell-actions">
                     <div class="registry-actions">
                       <button type="button" class="btn btn--sm" @click="viewDetails(animal.id)">Ver ficha</button>
                       <button
@@ -175,11 +191,14 @@
               </tbody>
             </table>
           </div>
-        </RegistryCard>
 
-        <p v-if="visiveis.length" class="rodape-tabela">
-          {{ visiveis.length }} de {{ animals.length }} animais
-        </p>
+          <TablePagination
+            v-model:page="cowsTable.page.value"
+            v-model:page-size="cowsTable.pageSize.value"
+            :total-itens="cowsTable.totalItens.value"
+            :total-paginas="cowsTable.totalPaginas.value"
+          />
+        </RegistryCard>
       </div>
 
       <!-- ABA TOUROS -->
@@ -230,28 +249,44 @@
           @limpar-filtros="limparFiltrosTouro"
         >
           <div class="table-wrap">
-            <table class="table">
+            <table class="table table--responsive">
               <thead>
                 <tr>
-                  <th>Brinco</th>
-                  <th>Nome</th>
-                  <th>Raça</th>
-                  <th>Situação</th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': bullsTable.sortKey.value === 'register_number' }" @click="bullsTable.alternarOrdenacao('register_number')">
+                      Brinco <span class="table__sort-arrow" aria-hidden="true">{{ bullsTable.setaOrdenacao('register_number') }}</span>
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': bullsTable.sortKey.value === 'name' }" @click="bullsTable.alternarOrdenacao('name')">
+                      Nome <span class="table__sort-arrow" aria-hidden="true">{{ bullsTable.setaOrdenacao('name') }}</span>
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': bullsTable.sortKey.value === 'raca' }" @click="bullsTable.alternarOrdenacao('raca')">
+                      Raça <span class="table__sort-arrow" aria-hidden="true">{{ bullsTable.setaOrdenacao('raca') }}</span>
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': bullsTable.sortKey.value === 'active' }" @click="bullsTable.alternarOrdenacao('active')">
+                      Situação <span class="table__sort-arrow" aria-hidden="true">{{ bullsTable.setaOrdenacao('active') }}</span>
+                    </button>
+                  </th>
                   <th class="cell-actions">Ações</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="bull in tourosVisiveis" :key="bull.id">
-                  <td class="mono">#{{ bull.register_number }}</td>
-                  <td class="cell-strong truncate" :title="bull.name || '—'">{{ bull.name || '—' }}</td>
-                  <td class="truncate" :title="nomeRaca(bull.breed)">{{ nomeRaca(bull.breed) }}</td>
-                  <td>
+                <tr v-for="bull in bullsTable.paginados.value" :key="bull.id">
+                  <td data-label="Brinco" class="mono">#{{ bull.register_number }}</td>
+                  <td data-label="Nome" class="cell-strong truncate" :title="bull.name || '—'">{{ bull.name || '—' }}</td>
+                  <td data-label="Raça" class="truncate" :title="nomeRaca(bull.breed)">{{ nomeRaca(bull.breed) }}</td>
+                  <td data-label="Situação">
                     <span class="badge" :class="bull.active ? 'badge--ok' : ''">
                       <span class="badge__dot"></span>
                       {{ bull.active ? 'Ativo' : 'Inativo' }}
                     </span>
                   </td>
-                  <td class="cell-actions">
+                  <td data-label="Ações" class="cell-actions">
                     <div class="registry-actions">
                       <button
                         type="button"
@@ -277,11 +312,14 @@
               </tbody>
             </table>
           </div>
-        </RegistryCard>
 
-        <p v-if="tourosVisiveis.length" class="rodape-tabela">
-          {{ tourosVisiveis.length }} de {{ bulls.length }} touros
-        </p>
+          <TablePagination
+            v-model:page="bullsTable.page.value"
+            v-model:page-size="bullsTable.pageSize.value"
+            :total-itens="bullsTable.totalItens.value"
+            :total-paginas="bullsTable.totalPaginas.value"
+          />
+        </RegistryCard>
       </div>
     </div>
   </AppShell>
@@ -292,9 +330,12 @@ import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '@/services/api';
 import { confirmar } from '@/services/confirmService';
+import { toast } from '@/services/toast';
+import { useTableControls } from '@/composables/useTableControls';
 import AppShell from '@/components/layout/AppShell.vue';
 import AppIcon from '@/components/ui/AppIcon.vue';
 import AppTabs from '@/components/ui/AppTabs.vue';
+import TablePagination from '@/components/ui/TablePagination.vue';
 import PageHeader from '@/components/layout/PageHeader.vue';
 import RegistryCard from '@/components/layout/RegistryCard.vue';
 import { badgeSituacao, rotuloSituacao, situacao } from '@/utils/statusUtils';
@@ -565,9 +606,12 @@ const excluirAnimal = async (animal) => {
   try {
     await api.deleteAnimal(animal.id);
     await loadAnimals();
+    toast.sucesso(`${animal.name || `#${animal.register_number}`} removido do rebanho.`);
   } catch (error) {
     console.error('Erro ao excluir bovino:', error);
-    erroAcao.value = apiErrorMessage(error, 'Não foi possível excluir o bovino.');
+    const msg = apiErrorMessage(error, 'Não foi possível excluir o bovino.');
+    erroAcao.value = msg;
+    toast.erro(msg);
   }
 };
 
@@ -582,11 +626,38 @@ const excluirTouro = async (bull) => {
   try {
     await api.deleteBull(bull.id);
     await loadBulls();
+    toast.sucesso(`Touro ${bull.name || `#${bull.register_number}`} removido.`);
   } catch (error) {
     console.error('Erro ao excluir touro:', error);
-    erroAcao.value = apiErrorMessage(error, 'Não foi possível excluir o touro.');
+    const msg = apiErrorMessage(error, 'Não foi possível excluir o touro.');
+    erroAcao.value = msg;
+    toast.erro(msg);
   }
 };
+
+const cowsTable = useTableControls(visiveis, {
+  defaultSortKey: 'register_number',
+  defaultSortDir: 'asc',
+  defaultPageSize: 15,
+  sortGetters: {
+    register_number: (a) => Number(a.register_number) || 0,
+    name: (a) => a.name || '',
+    estabulo: (a) => estabuloAtual(a.id),
+    status: (a) => rotuloSituacao(a.status),
+  },
+});
+
+const bullsTable = useTableControls(tourosVisiveis, {
+  defaultSortKey: 'register_number',
+  defaultSortDir: 'asc',
+  defaultPageSize: 15,
+  sortGetters: {
+    register_number: (b) => Number(b.register_number) || 0,
+    name: (b) => b.name || '',
+    raca: (b) => nomeRaca(b.breed),
+    active: (b) => (b.active ? 'Ativo' : 'Inativo'),
+  },
+});
 
 onMounted(() => {
   loadAnimals();

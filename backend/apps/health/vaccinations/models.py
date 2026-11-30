@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.db import models
 from django.utils import timezone
 from apps.herd.cattle.models import Cow
@@ -35,3 +37,19 @@ class Vaccination(models.Model):
             return None
         delta = (self.next_vaccination_date - timezone.now().date()).days
         return delta
+
+    @property
+    def milking_release_date(self):
+        """Data de liberação para ordenha considerando o período de carência da vacina."""
+        grace = getattr(self.vaccine, "grace_period_days", 0) or 0
+        if not grace or not self.vaccination_date:
+            return None
+        return self.vaccination_date + timedelta(days=grace)
+
+    @property
+    def in_grace_period(self):
+        """Indica se o animal ainda está em período de carência hoje."""
+        release = self.milking_release_date
+        if not release:
+            return False
+        return timezone.localdate() < release

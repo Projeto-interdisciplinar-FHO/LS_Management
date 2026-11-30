@@ -57,26 +57,29 @@
         @limpar-filtros="busca = ''"
       >
         <div class="table-wrap">
-          <table class="table">
+          <table class="table table--responsive">
             <thead>
               <tr>
                 <th>Vacina</th>
-                <th>Descrição</th>
+                <th>Carência (ordenha)</th>
                 <th class="cell-actions">Ações</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="item in filtradas" :key="item.id">
-                <td class="truncate" :title="item.name">
+                <td data-label="Vacina" class="truncate" :title="item.name">
                   <div class="registry-item">
                     <span class="icon-tile icon-tile--info"><AppIcon name="syringe" :size="16" /></span>
                     <span class="registry-item__name">{{ item.name }}</span>
                   </div>
                 </td>
-                <td class="text-muted truncate" :title="item.description || 'Sem descrição'">
-                  {{ item.description || '—' }}
+                <td data-label="Carência" class="mono nowrap">
+                  <span v-if="Number(item.grace_period_days) > 0" class="badge badge--warn">
+                    {{ item.grace_period_days }} dia(s)
+                  </span>
+                  <span v-else class="text-muted">Sem carência</span>
                 </td>
-                <td class="cell-actions">
+                <td data-label="Ações" class="cell-actions">
                   <div class="registry-actions">
                     <button
                       type="button"
@@ -123,14 +126,17 @@
           </div>
 
           <div class="field">
-            <label class="field__label" for="desc-vacina">Descrição</label>
+            <label class="field__label" for="carencia-vacina">Período de carência (dias)</label>
             <input
-              id="desc-vacina"
-              v-model.trim="form.description"
+              id="carencia-vacina"
+              v-model.number="form.grace_period_days"
               class="input"
-              type="text"
-              placeholder="Opcional — fabricante, dose de referência"
+              type="number"
+              min="0"
+              step="1"
+              placeholder="Ex: 7 (0 = sem carência)"
             >
+            <span class="field__hint">Dias após a aplicação em que a vaca fica bloqueada para ordenha.</span>
           </div>
 
           <p v-if="erroModal" class="alert alert--danger" role="alert">
@@ -154,6 +160,7 @@
 import { ref, computed, onMounted } from 'vue';
 import api from '@/services/api';
 import { confirmar } from '@/services/confirmService';
+import { toast } from '@/services/toast';
 import AppShell from '@/components/layout/AppShell.vue';
 import AppIcon from '@/components/ui/AppIcon.vue';
 import AppModal from '@/components/ui/AppModal.vue';
@@ -169,7 +176,7 @@ const editingId = ref(null);
 const saving = ref(false);
 const erro = ref('');
 const erroModal = ref('');
-const form = ref({ name: '', description: '' });
+const form = ref({ name: '', grace_period_days: 0 });
 
 const filtradas = computed(() => {
   const termo = busca.value.trim().toLowerCase();
@@ -204,7 +211,7 @@ const openModal = (vaccine = null) => {
   editingId.value = vaccine ? vaccine.id : null;
   form.value = {
     name: vaccine ? vaccine.name || '' : '',
-    description: vaccine ? vaccine.description || '' : '',
+    grace_period_days: vaccine ? Number(vaccine.grace_period_days || 0) : 0,
   };
   erroModal.value = '';
   showModal.value = true;
@@ -220,10 +227,16 @@ const submitVaccine = async () => {
   saving.value = true;
   erroModal.value = '';
   try {
+    const payload = {
+      name: form.value.name,
+      grace_period_days: Math.max(0, Number(form.value.grace_period_days) || 0),
+    };
     if (editingId.value) {
-      await api.put(`vaccines/${editingId.value}/`, form.value);
+      await api.put(`vaccines/${editingId.value}/`, payload);
+      toast.sucesso('Vacina atualizada com sucesso.');
     } else {
-      await api.post('vaccines/', form.value);
+      await api.post('vaccines/', payload);
+      toast.sucesso('Vacina cadastrada com sucesso.');
     }
     closeModal();
     await loadVaccines();

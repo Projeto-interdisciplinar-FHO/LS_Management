@@ -93,7 +93,21 @@
                 <label class="field__label" for="birth-weight">Peso ao nascer (kg)</label>
                 <input id="birth-weight" v-model.number="form.weight" class="input" type="number" min="0" step="0.01" required :disabled="saving">
               </div>
-              <div class="field span-full">
+              <div class="field">
+                <label class="field__label" for="birth-ecc">ECC no parto (1,0 a 5,0)</label>
+                <input
+                  id="birth-ecc"
+                  v-model="form.ecc"
+                  class="input"
+                  type="number"
+                  min="1"
+                  max="5"
+                  step="0.1"
+                  placeholder="Opcional — ex: 3.5"
+                  :disabled="saving"
+                >
+              </div>
+              <div class="field">
                 <label class="field__label" for="birth-insemination">Inseminação relacionada (opcional)</label>
                 <select id="birth-insemination" v-model.number="form.insemination" class="select" :disabled="loading || saving || directParents">
                   <option value="">Não informada</option>
@@ -127,10 +141,6 @@
                     </option>
                   </select>
                 </div>
-                <p class="span-full alert alert--warn" role="status">
-                  <AppIcon name="info" :size="16" />
-                  <span>A API atual não salva pai e mãe diretamente. Os vínculos não serão enviados; o registro fica bloqueado até o back-end suportá-los.</span>
-                </p>
               </template>
             </div>
 
@@ -141,8 +151,8 @@
 
             <footer class="row row--between">
               <span class="text-muted">{{ animalsWithoutBirth.length }} bovino(s) sem nascimento vinculado</span>
-              <button type="submit" class="btn btn--primary" :disabled="loading || saving || !ready || directParents">
-                {{ saving ? 'Salvando...' : pendingLink ? 'Vínculo pendente' : directParents ? 'Aguardando suporte da API' : 'Registrar nascimento' }}
+              <button type="submit" class="btn btn--primary" :disabled="loading || saving || !ready">
+                {{ saving ? 'Salvando...' : pendingLink ? 'Vínculo pendente' : 'Registrar nascimento' }}
               </button>
             </footer>
           </form>
@@ -179,13 +189,14 @@
           <div v-else class="table-wrap">
             <table class="table">
               <thead>
-                <tr><th>Bovino</th><th>Data</th><th>Peso</th><th>Ocorrência</th><th>Mãe</th><th>Pai</th></tr>
+                <tr><th>Bovino</th><th>Data</th><th>Peso</th><th>ECC</th><th>Ocorrência</th><th>Mãe</th><th>Pai</th></tr>
               </thead>
               <tbody>
                 <tr v-for="item in filteredLinkedBirths" :key="item.animal.id">
                   <td class="cell-strong truncate">{{ item.animal.name }} <span class="mono">#{{ item.animal.register_number }}</span></td>
                   <td class="mono nowrap">{{ formatDate(item.birth.date) }}</td>
                   <td class="mono">{{ item.birth.weight }} kg</td>
+                  <td class="mono">{{ item.birth.ecc ?? '—' }}</td>
                   <td>{{ occurrenceName(item.birth.occurrence) }}</td>
                   <td>{{ parentName(item.birth.mother || item.insemination?.mother, animals) }}</td>
                   <td>{{ parentName(item.birth.father || item.insemination?.father, bulls) }}</td>
@@ -305,6 +316,7 @@
               <div class="kv__row"><dt class="kv__key">Nascimento</dt><dd class="kv__val">{{ selectedBirth ? formatDate(selectedBirth.date) : 'Não informado' }}</dd></div>
               <div class="kv__row"><dt class="kv__key">Tipo</dt><dd class="kv__val">{{ selectedBirth ? occurrenceName(selectedBirth.occurrence) : 'Não informado' }}</dd></div>
               <div class="kv__row"><dt class="kv__key">Peso ao nascer</dt><dd class="kv__val">{{ selectedBirth ? `${selectedBirth.weight} kg` : 'Não informado' }}</dd></div>
+              <div class="kv__row"><dt class="kv__key">ECC no parto</dt><dd class="kv__val mono">{{ selectedBirth?.ecc ?? 'Não informado' }}</dd></div>
             </dl>
           </div>
           <p v-if="!selectedBirth" class="alert alert--info" role="status">
@@ -377,7 +389,7 @@ function todayIso() {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
-const form = ref({ animalId: '', occurrence: '', date: todayIso(), weight: '', insemination: '', mother: '', father: '' });
+const form = ref({ animalId: '', occurrence: '', date: todayIso(), weight: '', ecc: '', insemination: '', mother: '', father: '' });
 const ready = computed(() => Boolean(
   form.value.animalId
   && form.value.occurrence
@@ -547,7 +559,7 @@ async function linkBirth(animalId, birthId) {
 }
 
 async function saveBirth() {
-  if (!ready.value || saving.value || pendingLink.value || directParents.value) return;
+  if (!ready.value || saving.value || pendingLink.value) return;
   saving.value = true;
   error.value = '';
   notice.value = '';
@@ -555,14 +567,17 @@ async function saveBirth() {
     const response = await api.post('births/', {
       date: form.value.date,
       weight: Number(form.value.weight),
+      ecc: form.value.ecc !== '' && form.value.ecc !== null ? Number(form.value.ecc) : null,
       occurrence: Number(form.value.occurrence),
-      insemination: form.value.insemination ? Number(form.value.insemination) : null,
+      insemination: !directParents.value && form.value.insemination ? Number(form.value.insemination) : null,
+      mother: directParents.value && form.value.mother ? Number(form.value.mother) : null,
+      father: directParents.value && form.value.father ? Number(form.value.father) : null,
     });
     const birthId = response.data?.id;
     if (!birthId) throw new Error('O nascimento foi criado, mas a API não retornou o identificador.');
     try {
       await linkBirth(Number(form.value.animalId), birthId);
-      form.value = { animalId: '', occurrence: '', date: todayIso(), weight: '', insemination: '', mother: '', father: '' };
+      form.value = { animalId: '', occurrence: '', date: todayIso(), weight: '', ecc: '', insemination: '', mother: '', father: '' };
       directParents.value = false;
       await loadData();
     } catch (linkError) {

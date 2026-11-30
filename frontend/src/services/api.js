@@ -100,6 +100,7 @@ export default {
   getQuadrants() { return apiClient.get('quadrants/'); },
   getAnimals() { return apiClient.get('animals/'); },
   getAnimalById(id) { return apiClient.get(`animals/${id}/`); },
+  getAnimalGenealogy(id) { return apiClient.get(`animals/${id}/genealogy/`); },
   createAnimal(animalData) { return apiClient.post('animals/', animalData); },
   updateAnimal(id, animalData) { return apiClient.put(`animals/${id}/`, animalData); },
   deleteAnimal(id) { return apiClient.delete(`animals/${id}/`); },
@@ -113,6 +114,7 @@ export default {
   createFeeding(feedingData) { return apiClient.post('feedings/', feedingData); },
   getFoods() { return apiClient.get('foods/'); },
     createFood(foodData) { return apiClient.post('foods/', foodData); },
+    getVeterinaryOccurrences() { return apiClient.get('veterinary_occurrences/'); },
     getVeterinaryRecords(animalId = null) {
       const url = animalId ? `animal_health/?animal_id=${animalId}` : 'animal_health/';
       return apiClient.get(url);

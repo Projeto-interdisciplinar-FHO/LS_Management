@@ -316,30 +316,50 @@
           @limpar-filtros="limparFiltrosRebanho"
         >
           <div class="table-wrap">
-            <table class="table">
+            <table class="table table--responsive">
               <thead>
                 <tr>
-                  <th>Brinco</th>
-                  <th>Animal</th>
-                  <th>Peso atual</th>
-                  <th>Última pesagem</th>
-                  <th>Pesagens</th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': rebanhoTable.sortKey.value === 'brinco' }" @click="rebanhoTable.alternarOrdenacao('brinco')">
+                      Brinco <span class="table__sort-arrow" aria-hidden="true">{{ rebanhoTable.setaOrdenacao('brinco') }}</span>
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': rebanhoTable.sortKey.value === 'nome' }" @click="rebanhoTable.alternarOrdenacao('nome')">
+                      Animal <span class="table__sort-arrow" aria-hidden="true">{{ rebanhoTable.setaOrdenacao('nome') }}</span>
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': rebanhoTable.sortKey.value === 'pesoAtual' }" @click="rebanhoTable.alternarOrdenacao('pesoAtual')">
+                      Peso atual <span class="table__sort-arrow" aria-hidden="true">{{ rebanhoTable.setaOrdenacao('pesoAtual') }}</span>
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': rebanhoTable.sortKey.value === 'ultimaData' }" @click="rebanhoTable.alternarOrdenacao('ultimaData')">
+                      Última pesagem <span class="table__sort-arrow" aria-hidden="true">{{ rebanhoTable.setaOrdenacao('ultimaData') }}</span>
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" class="table__sort-btn" :class="{ 'is-active': rebanhoTable.sortKey.value === 'pesagens' }" @click="rebanhoTable.alternarOrdenacao('pesagens')">
+                      Pesagens <span class="table__sort-arrow" aria-hidden="true">{{ rebanhoTable.setaOrdenacao('pesagens') }}</span>
+                    </button>
+                  </th>
                   <th>Padrão de crescimento</th>
                   <th class="cell-actions">Ações</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="item in rebanhoFiltrado" :key="item.animal.id">
-                  <td class="mono">#{{ item.animal.register_number }}</td>
-                  <td class="cell-strong truncate" :title="item.animal.name || 'Sem nome'">
+                <tr v-for="item in rebanhoTable.paginados.value" :key="item.animal.id">
+                  <td data-label="Brinco" class="mono">#{{ item.animal.register_number }}</td>
+                  <td data-label="Animal" class="cell-strong truncate" :title="item.animal.name || 'Sem nome'">
                     <RouterLink :to="{ name: 'animal-detail', params: { id: item.animal.id } }" class="cell-link">
                       {{ item.animal.name || 'Sem nome' }}
                     </RouterLink>
                   </td>
-                  <td class="mono cell-strong">{{ item.pesoAtual !== null ? `${fmt(item.pesoAtual)} kg` : '—' }}</td>
-                  <td class="mono nowrap">{{ item.ultimaData ? formatarData(item.ultimaData) : '—' }}</td>
-                  <td class="mono">{{ item.pesagens.length }}</td>
-                  <td>
+                  <td data-label="Peso atual" class="mono cell-strong">{{ item.pesoAtual !== null ? `${fmt(item.pesoAtual)} kg` : '—' }}</td>
+                  <td data-label="Última pesagem" class="mono nowrap">{{ item.ultimaData ? formatarData(item.ultimaData) : '—' }}</td>
+                  <td data-label="Pesagens" class="mono">{{ item.pesagens.length }}</td>
+                  <td data-label="Padrão">
                     <span v-if="item.alerta" class="badge" :class="item.alerta.critico ? 'badge--danger' : 'badge--warn'">
                       <span class="badge__dot"></span>
                       {{ item.alerta.rotulo }}
@@ -350,7 +370,7 @@
                     </span>
                     <span v-else class="badge">Sem pesagem</span>
                   </td>
-                  <td class="cell-actions">
+                  <td data-label="Ações" class="cell-actions">
                     <div class="registry-actions">
                       <button type="button" class="btn btn--sm" @click="abrirCurvaAnimal(item.animal.id)">
                         Curva
@@ -370,6 +390,13 @@
               </tbody>
             </table>
           </div>
+
+          <TablePagination
+            v-model:page="rebanhoTable.page.value"
+            v-model:page-size="rebanhoTable.pageSize.value"
+            :total-itens="rebanhoTable.totalItens.value"
+            :total-paginas="rebanhoTable.totalPaginas.value"
+          />
         </RegistryCard>
       </div>
 
@@ -459,10 +486,13 @@ import {
 } from 'chart.js';
 import { Line } from 'vue-chartjs';
 import api from '@/services/api';
+import { toast } from '@/services/toast';
+import { useTableControls } from '@/composables/useTableControls';
 import AppShell from '@/components/layout/AppShell.vue';
 import AppIcon from '@/components/ui/AppIcon.vue';
 import AppModal from '@/components/ui/AppModal.vue';
 import AppTabs from '@/components/ui/AppTabs.vue';
+import TablePagination from '@/components/ui/TablePagination.vue';
 import RegistryCard from '@/components/layout/RegistryCard.vue';
 import pesagemHero from '@/assets/images/pesagem-hero.jpg';
 import { idRelacao } from '@/utils/animalMovementUtils';
@@ -557,6 +587,9 @@ function diasEntre(dataA, dataB) {
 }
 
 function classificarMarco(registro, birthDate) {
+  if (registro.milestone && registro.milestone !== 'acompanhamento' && MARCO_ROTULOS[registro.milestone]) {
+    return registro.milestone;
+  }
   const salvo = marcosSalvos.value[String(registro.id)];
   if (salvo && MARCO_ROTULOS[salvo]) return salvo;
   if (birthDate) {
@@ -713,6 +746,19 @@ const rebanhoFiltrado = computed(() => {
       || String(item.animal.register_number || '').includes(termo)
     );
   });
+});
+
+const rebanhoTable = useTableControls(rebanhoFiltrado, {
+  defaultSortKey: 'brinco',
+  defaultSortDir: 'asc',
+  defaultPageSize: 15,
+  sortGetters: {
+    brinco: (item) => Number(item.animal.register_number) || 0,
+    nome: (item) => item.animal.name || '',
+    pesoAtual: (item) => item.pesoAtual ?? -1,
+    ultimaData: (item) => item.ultimaData || '',
+    pesagens: (item) => item.pesagens.length,
+  },
 });
 
 function chartColor(token) {
@@ -886,14 +932,14 @@ async function salvarPesagem() {
       animal: Number(form.value.animal),
       weight: Number(form.value.weight),
       weighing_date: form.value.weighing_date,
+      milestone: form.value.marco || 'acompanhamento',
     });
     if (response.data?.id) {
       salvarMarcoLocal(response.data.id, form.value.marco);
     }
     selectedAnimalId.value = String(form.value.animal);
     fecharModalPesagem();
-    statusNotice.value = 'Pesagem registrada com sucesso na curva de desenvolvimento.';
-    setTimeout(() => { statusNotice.value = ''; }, 5000);
+    toast.sucesso('Pesagem registrada com sucesso na curva de desenvolvimento.');
     await carregarDados();
   } catch (err) {
     console.error('Erro ao registrar pesagem:', err);
@@ -934,7 +980,7 @@ onMounted(carregarDados);
 <style scoped>
 .dev-actions {
   display: flex;
-  justify-content: flex-start;
+  justify-content: flex-end;
   margin-bottom: 16px;
 }
 

@@ -1,27 +1,30 @@
 <template>
   <AppShell>
     <div class="page">
-      <PageHeader
-        titulo="Estábulos"
-        descricao="Instalações cadastradas na fazenda com capacidade, área e finalidade."
-        voltar-rotulo="Painel"
-        :voltar-para="painel"
-      >
-        <template #acoes>
-          <button type="button" class="btn btn--primary" @click="openCreateModal">
-            <AppIcon name="plus" :size="16" />
-            Cadastrar estábulo
-          </button>
-        </template>
-      </PageHeader>
+      <header class="hero registry-hero">
+        <div class="hero__bg" aria-hidden="true">
+          <img :src="estabulosHero" alt="" class="hero__img">
+          <div class="hero__shade"></div>
+        </div>
+        <div class="hero__content">
+          <div>
+            <div class="registry-hero__meta">
+              <span class="hero__eyebrow">Cadastros</span>
+              <span class="registry-hero__pill">{{ stables.length }} cadastrado(s)</span>
+            </div>
+            <h1 class="hero__title">Estábulos</h1>
+            <p class="hero__desc">Instalações cadastradas na fazenda com capacidade, área e finalidade.</p>
+          </div>
+        </div>
+      </header>
 
       <p v-if="erro && stables.length" class="alert alert--danger" role="alert">
         <AppIcon name="alert" :size="16" />
         <span>{{ erro }}</span>
       </p>
 
-      <section v-if="stables.length > 0" class="registry-toolbar" aria-label="Buscar estábulos">
-        <label class="search">
+      <section class="registry-toolbar" aria-label="Buscar e cadastrar estábulos">
+        <label v-if="stables.length > 0" class="search">
           <AppIcon name="search" :size="16" />
           <input
             v-model="busca"
@@ -31,7 +34,11 @@
             aria-label="Buscar estábulo"
           >
         </label>
-        <span class="registry-toolbar__count">{{ filteredStables.length }} resultado(s)</span>
+        <span v-if="stables.length > 0" class="registry-toolbar__count">{{ filteredStables.length }} resultado(s)</span>
+        <button type="button" class="btn btn--primary" @click="openCreateModal">
+          <AppIcon name="plus" :size="16" />
+          Cadastrar estábulo
+        </button>
       </section>
 
       <RegistryCard
@@ -54,7 +61,7 @@
         </template>
 
         <div class="table-wrap">
-          <table class="table">
+          <table class="table table--responsive">
             <thead>
               <tr>
                 <th>Estábulo</th>
@@ -66,18 +73,18 @@
             </thead>
             <tbody>
               <tr v-for="stable in filteredStables" :key="stable.id">
-                <td class="truncate" :title="stable.name || `Estábulo ${stable.id}`">
+                <td data-label="Estábulo" class="truncate" :title="stable.name || `Estábulo ${stable.id}`">
                   <div class="registry-item">
                     <span class="icon-tile icon-tile--accent"><AppIcon name="barn" :size="16" /></span>
                     <span class="registry-item__name">{{ stable.name || `Estábulo ${stable.id}` }}</span>
                   </div>
                 </td>
-                <td class="text-muted truncate" :title="stable.description || 'Manejo geral'">
+                <td data-label="Propósito" class="text-muted truncate" :title="stable.description || 'Manejo geral'">
                   {{ stable.description || 'Manejo geral' }}
                 </td>
-                <td class="mono nowrap">{{ stable.max_animals }} cabeças</td>
-                <td class="mono nowrap">{{ formatArea(stable.area) }}</td>
-                <td class="cell-actions">
+                <td data-label="Capacidade" class="mono nowrap">{{ stable.max_animals }} cabeças</td>
+                <td data-label="Área" class="mono nowrap">{{ formatArea(stable.area) }}</td>
+                <td data-label="Ações" class="cell-actions">
                   <div class="registry-actions">
                     <button
                       type="button"
@@ -184,16 +191,14 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 import api from '@/services/api';
-import { painelDoPapel } from '@/services/auth';
 import { confirmar } from '@/services/confirmService';
+import { toast } from '@/services/toast';
 import AppShell from '@/components/layout/AppShell.vue';
 import AppIcon from '@/components/ui/AppIcon.vue';
 import AppModal from '@/components/ui/AppModal.vue';
-import PageHeader from '@/components/layout/PageHeader.vue';
 import RegistryCard from '@/components/layout/RegistryCard.vue';
+import estabulosHero from '@/assets/images/estabulos-hero.jpg';
 import { apiErrorMessage } from '@/utils/apiError';
-
-const painel = computed(() => painelDoPapel());
 
 const stables = ref([]);
 const busca = ref('');
@@ -261,8 +266,10 @@ const saveStable = async () => {
   try {
     if (isEditingStable.value) {
       await api.put(`quadrants/${stableForm.value.id}/`, stableForm.value);
+      toast.sucesso('Estábulo atualizado com sucesso.');
     } else {
       await api.post('quadrants/', stableForm.value);
+      toast.sucesso('Estábulo cadastrado com sucesso.');
     }
     showModal.value = false;
     await loadData();
@@ -285,9 +292,12 @@ const deleteStable = async (stable) => {
   try {
     await api.delete(`quadrants/${stable.id}/`);
     await loadData();
+    toast.sucesso(`Estábulo "${stable.name || `Estábulo ${stable.id}`}" removido.`);
   } catch (error) {
     console.error('Erro ao excluir estábulo:', error);
-    erro.value = apiErrorMessage(error, 'Não foi possível excluir o estábulo.');
+    const msg = apiErrorMessage(error, 'Não foi possível excluir o estábulo.');
+    erro.value = msg;
+    toast.erro(msg);
   }
 };
 

@@ -53,11 +53,48 @@
         <header class="dashboard-today__head">
           <div>
             <h2 id="dashboard-today-title" class="dashboard-today__title">Hoje na fazenda</h2>
-            <p class="dashboard-today__desc">O que precisa de atenção agora.</p>
+            <p class="dashboard-today__desc">
+              {{ abaHoje === 'resumo' ? 'O que precisa de atenção agora.' : 'Vacas concretas que exigem acompanhamento — clique para abrir a ficha.' }}
+            </p>
+          </div>
+
+          <div class="segmented" role="tablist" aria-label="Visualização de Hoje na fazenda">
+            <button
+              type="button"
+              role="tab"
+              class="segmented__item"
+              :class="{ 'is-active': abaHoje === 'resumo' }"
+              :aria-selected="abaHoje === 'resumo'"
+              @click="abaHoje = 'resumo'"
+            >
+              Resumo
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="segmented__item"
+              :class="{ 'is-active': abaHoje === 'vacas' }"
+              :aria-selected="abaHoje === 'vacas'"
+              @click="abaHoje = 'vacas'"
+            >
+              Vacas em atenção
+              <span class="count">{{ alertasPorVaca.length }}</span>
+            </button>
           </div>
         </header>
-        <div v-if="carregando" class="loading"><span class="spinner" aria-hidden="true"></span>Carregando tarefas...</div>
-        <ul v-else class="dashboard-today__list">
+
+        <div v-if="carregando" class="skeleton-table" role="status" aria-busy="true">
+          <span class="visually-hidden">Carregando indicadores do dia...</span>
+          <div v-for="n in 2" :key="n" class="skeleton-table__row" aria-hidden="true">
+            <span class="skeleton skeleton-line skeleton-line--sm"></span>
+            <span class="skeleton skeleton-line"></span>
+            <span class="skeleton skeleton-line skeleton-line--pill"></span>
+            <span class="skeleton skeleton-line skeleton-line--sm"></span>
+            <span class="skeleton skeleton-line skeleton-line--sm"></span>
+          </div>
+        </div>
+
+        <ul v-else-if="abaHoje === 'resumo'" class="dashboard-today__list">
           <li v-for="tarefa in tarefasHoje" :key="tarefa.id">
             <RouterLink
               :to="tarefa.para"
@@ -73,8 +110,35 @@
             </RouterLink>
           </li>
         </ul>
-      </section>
 
+        <div v-else-if="!alertasPorVaca.length" class="dashboard-attention__ok">
+          <AppIcon name="check-circle" :size="20" />
+          <span>Nenhuma vaca com pendência crítica de sanidade, ordenha, peso ou reprodução hoje.</span>
+        </div>
+
+        <ul v-else class="dashboard-attention__list">
+          <li v-for="alerta in alertasPorVacaVisiveis" :key="alerta.animal.id">
+            <RouterLink :to="alerta.para" class="dashboard-attention__row" :class="`is-${alerta.tom}`">
+              <span class="dashboard-attention__icon" aria-hidden="true">
+                <AppIcon :name="alerta.icone" :size="17" />
+              </span>
+              <div class="dashboard-attention__info">
+                <div class="dashboard-attention__top">
+                  <strong>{{ alerta.animal.name || 'Sem nome' }}</strong>
+                  <span class="mono dashboard-attention__tag">#{{ alerta.animal.register_number }}</span>
+                  <span class="badge" :class="`badge--${alerta.tom}`">{{ alerta.categoria }}</span>
+                  <span v-if="alerta.extras > 0" class="badge">+{{ alerta.extras }} alerta(s)</span>
+                </div>
+                <p class="dashboard-attention__reason">{{ alerta.motivo }}</p>
+              </div>
+              <span class="dashboard-attention__cta">
+                Abrir ficha
+                <AppIcon name="arrow-right" :size="14" />
+              </span>
+            </RouterLink>
+          </li>
+        </ul>
+      </section>
       </div>
 
       <div
@@ -88,13 +152,26 @@
           </div>
           <div class="dashboard-vet-card__content">
             <div>
-              <p class="hero__eyebrow">Saúde do rebanho</p>
+              <div class="dashboard-vet-card__meta">
+                <p class="hero__eyebrow">Saúde do rebanho</p>
+                <span class="dashboard-vet-card__pill">
+                  {{ atendimentosRecentes7d.length }} atendimento(s) · 7 dias
+                </span>
+                <span class="dashboard-vet-card__pill">
+                  {{ animaisEmObservacaoVet }} vaca(s) · 30 dias
+                </span>
+              </div>
               <h2 class="dashboard-vet-card__title">Veterinário</h2>
-              <p class="dashboard-vet-card__desc">Registre atendimentos, consulte históricos e pesquise por animal ou veterinário.</p>
+              <p v-if="ultimoAtendimentoResumo" class="dashboard-vet-card__desc">
+                Última consulta: <strong>{{ ultimoAtendimentoResumo }}</strong>
+              </p>
+              <p v-else class="dashboard-vet-card__desc">
+                Nenhum atendimento registrado recentemente. Clique para lançar ou consultar o histórico clínico.
+              </p>
             </div>
             <span class="btn dashboard-vet-card__cta">
               <AppIcon name="stethoscope" :size="15" />
-              Acessar veterinário
+              Ver atendimentos ({{ atendimentosFiltrados.length }})
               <AppIcon name="arrow-right" :size="14" />
             </span>
           </div>
@@ -222,6 +299,9 @@ const movimentacoes = ref([]);
 const ordenhas = ref([]);
 const inseminacoes = ref([]);
 const vacinacoes = ref([]);
+const atendimentos = ref([]);
+const pesagens = ref([]);
+const abaHoje = ref('resumo');
 const quadranteSelecionado = ref('todos');
 const periodoSelecionado = ref('todos');
 
@@ -367,6 +447,7 @@ const reproducaoPorMatriz = computed(() => {
   const ultimas = ultimaInseminacaoPorMatriz(inseminacoes.value, idRelacao);
   const itens = [];
   for (const registro of ultimas.values()) {
+    if (registro.pregnancy_status && registro.pregnancy_status !== 'pending') continue;
     const animalId = idRelacao(registro.mother ?? registro.mother_id);
     const animal = animaisPorId.value.get(String(animalId));
     const info = situacaoDaInseminacao(registro.date);
@@ -390,6 +471,168 @@ const diagnosticosAtrasados = computed(() =>
 const matrizesAptas = computed(() =>
   animaisFiltrados.value.filter((animal) => Boolean(animal.reproductive_status))
 );
+
+/* ---------- Indicadores vivos do card Veterinário ---------- */
+const atendimentosFiltrados = computed(() =>
+  atendimentos.value
+    .filter((reg) => animaisPorId.value.has(String(idRelacao(reg.animal ?? reg.animal_id))))
+    .sort((a, b) => String(b.consultation_date || '').localeCompare(String(a.consultation_date || '')))
+);
+
+const atendimentosRecentes7d = computed(() => {
+  const limite = new Date();
+  limite.setHours(0, 0, 0, 0);
+  limite.setDate(limite.getDate() - 7);
+  return atendimentosFiltrados.value.filter((reg) => {
+    const dt = dataDoRegistro(reg, ['consultation_date']);
+    return dt && dt >= limite;
+  });
+});
+
+const animaisEmObservacaoVet = computed(() => {
+  const limite = new Date();
+  limite.setHours(0, 0, 0, 0);
+  limite.setDate(limite.getDate() - 30);
+  return new Set(
+    atendimentosFiltrados.value
+      .filter((reg) => {
+        const dt = dataDoRegistro(reg, ['consultation_date']);
+        return dt && dt >= limite;
+      })
+      .map((reg) => String(idRelacao(reg.animal ?? reg.animal_id)))
+  ).size;
+});
+
+const ultimoAtendimentoResumo = computed(() => {
+  const ultimo = atendimentosFiltrados.value[0];
+  if (!ultimo) return '';
+  const animal = animaisPorId.value.get(String(idRelacao(ultimo.animal ?? ultimo.animal_id)));
+  const nomeAnimal = animal ? `${animal.name || 'Sem nome'} (#${animal.register_number})` : (ultimo.animal_name || 'Animal');
+  const motivo = ultimo.consultation_reason || 'Consulta clínica';
+  const dt = dataDoRegistro(ultimo, ['consultation_date']);
+  const dataFmt = dt ? dt.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : '';
+  return dataFmt ? `${nomeAnimal} — ${motivo} (${dataFmt})` : `${nomeAnimal} — ${motivo}`;
+});
+
+/* ---------- Bloco "Atenção hoje no rebanho" (foco por vaca) ---------- */
+function diasAteHoje(isoData) {
+  if (!isoData) return null;
+  const d = new Date(`${String(isoData).slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return null;
+  const hoje = new Date(`${dataAtualIso()}T00:00:00`);
+  return Math.round((hoje - d) / 86400000);
+}
+
+const alertasPorVaca = computed(() => {
+  const porVaca = new Map();
+
+  function registrarAlerta(animal, alerta) {
+    if (!animal) return;
+    const chave = String(animal.id);
+    const lista = porVaca.get(chave) || { animal, alertas: [] };
+    lista.alertas.push(alerta);
+    porVaca.set(chave, lista);
+  }
+
+  // 1. Vacinas vencidas (prioridade máxima: 1)
+  for (const vac of vacinasAtrasadas.value) {
+    const animal = animaisPorId.value.get(String(idRelacao(vac.animal ?? vac.animal_id)));
+    const atraso = diasAteHoje(vac.next_vaccination_date);
+    const nomeVacina = vac.vaccine_name || 'Reforço vacinal';
+    registrarAlerta(animal, {
+      prioridade: 1,
+      tom: 'danger',
+      icone: 'syringe',
+      categoria: 'Sanidade',
+      motivo: atraso && atraso > 0
+        ? `${nomeVacina} vencida há ${atraso} dia(s).`
+        : `${nomeVacina} com reforço vencido.`,
+      para: { name: 'animal-detail', params: { id: animal?.id } },
+    });
+  }
+
+  // 2. Perda de peso ou GMD baixo (prioridade: 2 ou 3)
+  const pesosPorAnimal = new Map();
+  for (const p of pesagens.value) {
+    const id = String(idRelacao(p.animal ?? p.animal_id));
+    if (!animaisPorId.value.has(id)) continue;
+    const lista = pesosPorAnimal.get(id) || [];
+    lista.push(p);
+    pesosPorAnimal.set(id, lista);
+  }
+  for (const [id, lista] of pesosPorAnimal.entries()) {
+    if (lista.length < 2) continue;
+    lista.sort((a, b) => String(a.weighing_date).localeCompare(String(b.weighing_date)) || (a.id - b.id));
+    const penultima = lista[lista.length - 2];
+    const ultima = lista[lista.length - 1];
+    const delta = Number(ultima.weight) - Number(penultima.weight);
+    const animal = animaisPorId.value.get(id);
+    if (delta < 0) {
+      registrarAlerta(animal, {
+        prioridade: 2,
+        tom: 'danger',
+        icone: 'scale',
+        categoria: 'Desenvolvimento',
+        motivo: `Perda de ${formatarNumero(Math.abs(delta))} kg na última pesagem (${formatarNumero(Number(penultima.weight))} → ${formatarNumero(Number(ultima.weight))} kg).`,
+        para: { name: 'animal-detail', params: { id: animal?.id } },
+      });
+    } else {
+      const dtA = dataDoRegistro(penultima, ['weighing_date']);
+      const dtB = dataDoRegistro(ultima, ['weighing_date']);
+      const dias = dtA && dtB ? Math.round((dtB - dtA) / 86400000) : 0;
+      const gmd = dias > 0 ? delta / dias : null;
+      if (gmd !== null && gmd < 0.45) {
+        registrarAlerta(animal, {
+          prioridade: 3,
+          tom: 'warn',
+          icone: 'scale',
+          categoria: 'Desenvolvimento',
+          motivo: `Ganho diário abaixo da referência (${formatarNumero(gmd)} kg/dia).`,
+          para: { name: 'animal-detail', params: { id: animal?.id } },
+        });
+      }
+    }
+  }
+
+  // 3. Leite abaixo da média no mês atual (prioridade: 3)
+  for (const item of animaisAbaixoDaMediaMesAtual.value) {
+    const diferenca = Math.max(0, mediaPorOrdenhaMesAtual.value - item.media);
+    registrarAlerta(item.animal, {
+      prioridade: 3,
+      tom: 'warn',
+      icone: 'milk',
+      categoria: 'Ordenha',
+      motivo: `Média de ${formatarNumero(item.media)} L/ordenha (${formatarNumero(diferenca)} L abaixo da média do rebanho).`,
+      para: { name: 'animal-detail', params: { id: item.animal.id }, query: { tab: 'leite' } },
+    });
+  }
+
+  // 4. Diagnóstico de prenhez atrasado (prioridade: 4)
+  for (const item of diagnosticosAtrasados.value) {
+    registrarAlerta(item.animal, {
+      prioridade: 4,
+      tom: 'warn',
+      icone: 'dna',
+      categoria: 'Reprodução',
+      motivo: `Inseminada há ${item.info.dias} dias sem confirmação clínica de prenhez.`,
+      para: { name: 'animal-detail', params: { id: item.animal.id } },
+    });
+  }
+
+  return [...porVaca.values()]
+    .map(({ animal, alertas }) => {
+      alertas.sort((a, b) => a.prioridade - b.prioridade);
+      const principal = alertas[0];
+      return {
+        animal,
+        ...principal,
+        extras: alertas.length - 1,
+      };
+    })
+    .sort((a, b) => a.prioridade - b.prioridade || b.extras - a.extras);
+});
+
+const alertasPorVacaVisiveis = computed(() => alertasPorVaca.value.slice(0, 6));
 
 const tarefasHoje = computed(() => [
   {
@@ -452,13 +695,24 @@ const dataHoje = computed(() => new Date().toLocaleDateString('pt-BR', {
 onMounted(async () => {
   quadranteSelecionado.value = 'todos';
   try {
-    const [animaisRes, quadrantesRes, movimentacoesRes, ordenhasRes, inseminacoesRes, vacinacoesRes] = await Promise.all([
+    const [
+      animaisRes,
+      quadrantesRes,
+      movimentacoesRes,
+      ordenhasRes,
+      inseminacoesRes,
+      vacinacoesRes,
+      atendimentosRes,
+      pesagensRes,
+    ] = await Promise.all([
       consultarTodos('animals/'),
       consultarTodos('quadrants/'),
       consultarTodos('animal_movements/'),
       consultarTodos('milk_production_history/'),
       consultarTodos('inseminations/'),
       consultarTodos('vaccinations/'),
+      consultarTodos('animal_health/').catch(() => []),
+      consultarTodos('weight_history/').catch(() => []),
     ]);
 
     animais.value = animaisRes;
@@ -467,6 +721,8 @@ onMounted(async () => {
     ordenhas.value = ordenhasRes;
     inseminacoes.value = inseminacoesRes;
     vacinacoes.value = vacinacoesRes;
+    atendimentos.value = atendimentosRes;
+    pesagens.value = pesagensRes;
   } catch (error) {
     console.error('Erro ao carregar dados do painel:', error);
     erro.value = 'Não foi possível carregar todos os dados do painel. Tente novamente mais tarde.';
@@ -606,6 +862,159 @@ onMounted(async () => {
   align-self: flex-start;
 }
 
+.dashboard-vet-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.dashboard-vet-card__pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.dashboard-attention {
+  overflow: hidden;
+}
+
+.dashboard-attention__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.dashboard-attention__title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dashboard-attention__desc {
+  margin: 2px 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+
+.dashboard-attention__ok {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px;
+  color: var(--ok);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.dashboard-attention__list {
+  list-style: none;
+  margin: 0;
+  padding: 12px 18px 18px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dashboard-attention__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text);
+  text-decoration: none;
+  transition: transform var(--dur-fast) var(--ease), border-color var(--dur) var(--ease), background var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+
+.dashboard-attention__row.is-danger { border-left-color: var(--danger); }
+.dashboard-attention__row.is-warn { border-left-color: var(--warn); }
+
+.dashboard-attention__row:hover {
+  transform: translateY(-1px);
+  border-color: var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  text-decoration: none;
+}
+
+.dashboard-attention__icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.dashboard-attention__row.is-danger .dashboard-attention__icon {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.dashboard-attention__info {
+  flex: 1;
+  min-width: 0;
+}
+
+.dashboard-attention__top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dashboard-attention__top strong {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dashboard-attention__tag {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+.dashboard-attention__reason {
+  margin-top: 3px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+.dashboard-attention__cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .dashboard-attention__list { grid-template-columns: 1fr; }
+}
+
 .farm-summary {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -736,7 +1145,14 @@ onMounted(async () => {
 .milk-month-alert__animal small { color: var(--warn); font-size: var(--fs-xs); font-weight: 600; }
 
 .dashboard-today { margin-bottom: 20px; overflow: hidden; }
-.dashboard-today__head { padding: 16px 18px 4px; }
+.dashboard-today__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 18px 8px;
+}
 .dashboard-today__title { margin: 0; font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
 .dashboard-today__desc { margin: 2px 0 0; color: var(--text-3); font-size: var(--fs-sm); }
 .dashboard-today__list {

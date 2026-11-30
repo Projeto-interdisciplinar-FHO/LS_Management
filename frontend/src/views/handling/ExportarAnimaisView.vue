@@ -54,6 +54,56 @@
             </div>
           </div>
 
+          <div class="export-ai-box">
+            <div class="export-ai-box__head">
+              <span class="icon-tile icon-tile--accent"><AppIcon name="sparkle" :size="16" /></span>
+              <div>
+                <h2 class="card__title">Assistente de layout inteligente</h2>
+                <p class="card__desc">Descreva o objetivo do relatório ou escolha um modelo pronto para selecionar os campos automaticamente.</p>
+              </div>
+            </div>
+
+            <div class="export-ai-box__controls">
+              <input
+                v-model="aiLayoutPrompt"
+                type="text"
+                class="input"
+                placeholder="Ex.: relatório de ordenha para cooperativa, ficha reprodutiva, controle de peso..."
+                aria-label="Descreva o relatório desejado"
+                @keydown.enter.prevent="sugerirLayoutInteligente()"
+              >
+              <button
+                type="button"
+                class="btn btn--primary"
+                :disabled="loading || exporting || !aiLayoutPrompt.trim()"
+                @click="sugerirLayoutInteligente()"
+              >
+                <AppIcon name="sparkle" :size="15" />
+                Sugerir layout
+              </button>
+            </div>
+
+            <div class="export-ai-box__chips">
+              <button type="button" class="btn btn--sm" @click="sugerirLayoutInteligente('Relatório de produção leiteira para cooperativa')">
+                Produção leiteira
+              </button>
+              <button type="button" class="btn btn--sm" @click="sugerirLayoutInteligente('Controle de peso e desenvolvimento do rebanho')">
+                Peso e crescimento
+              </button>
+              <button type="button" class="btn btn--sm" @click="sugerirLayoutInteligente('Ficha reprodutiva e genética das matrizes')">
+                Reprodução e genética
+              </button>
+              <button type="button" class="btn btn--sm" @click="sugerirLayoutInteligente('Inventário geral de animais por estábulo')">
+                Inventário geral
+              </button>
+            </div>
+
+            <p v-if="aiLayoutNote" class="export-ai-box__note">
+              <AppIcon name="check-circle" :size="14" />
+              <span>{{ aiLayoutNote }}</span>
+            </p>
+          </div>
+
           <details class="export-advanced">
             <summary class="export-advanced__summary">
               <span>
@@ -270,6 +320,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '@/services/api';
 import { confirmar } from '@/services/confirmService';
+import { toast } from '@/services/toast';
 import AppShell from '@/components/layout/AppShell.vue';
 import AppIcon from '@/components/ui/AppIcon.vue';
 import AppTabs from '@/components/ui/AppTabs.vue';
@@ -306,6 +357,8 @@ const selectedLayoutId = ref('');
 const layoutName = ref('');
 const customLabels = ref({});
 const layoutError = ref('');
+const aiLayoutPrompt = ref('');
+const aiLayoutNote = ref('');
 const LAYOUTS_STORAGE_KEY = 'ls-management-export-layouts';
 const tipoLabel = computed(() => ({ animais: 'Animais', ordenha: 'Ordenha', pesagem: 'Pesagem' })[selectedType.value]);
 const layoutsForType = computed(() => savedLayouts.value.filter((layout) => layout.type === selectedType.value));
@@ -329,8 +382,56 @@ const historyFields = {
     { key: 'register_number', label: 'Número de registro', group: 'Identificação' },
     { key: 'weighing_date', label: 'Data da pesagem', group: 'Medição' },
     { key: 'weight', label: 'Peso (kg)', group: 'Medição' },
+    { key: 'milestone', label: 'Marco de desenvolvimento', group: 'Medição' },
   ],
 };
+
+function sugerirLayoutInteligente(textoPreset = '') {
+  const consulta = (textoPreset || aiLayoutPrompt.value).trim();
+  if (!consulta) return;
+  if (textoPreset) aiLayoutPrompt.value = textoPreset;
+
+  const normalizado = consulta
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  let tipoSugerido = selectedType.value;
+  let nomeSugerido = 'Layout personalizado';
+  let chavesAlvo = [];
+
+  if (/ordenha|leite|litro|cooperativa|laticinio|producao/.test(normalizado)) {
+    tipoSugerido = 'ordenha';
+    nomeSugerido = 'Produção leiteira';
+    chavesAlvo = ['register_number', 'animal_name', 'production_date', 'milk_production', 'start_time', 'end_time'];
+  } else if (/peso|pesagem|desenvolvimento|crescimento|desmame|gmd|balanca/.test(normalizado)) {
+    tipoSugerido = 'pesagem';
+    nomeSugerido = 'Controle de desenvolvimento';
+    chavesAlvo = ['register_number', 'animal_name', 'weighing_date', 'weight', 'milestone'];
+  } else if (/reprodu|genetica|matriz|raca|escore|nascimento|genealogia/.test(normalizado)) {
+    tipoSugerido = 'animais';
+    nomeSugerido = 'Ficha reprodutiva e genética';
+    chavesAlvo = ['register_number', 'name', 'breed', 'reproductive_status', 'score', 'status', 'birth'];
+  } else {
+    tipoSugerido = 'animais';
+    nomeSugerido = 'Inventário geral do rebanho';
+    chavesAlvo = ['register_number', 'name', 'breed', 'status', 'score', 'reproductive_status'];
+  }
+
+  if (selectedType.value !== tipoSugerido) {
+    selectedType.value = tipoSugerido;
+  }
+
+  const disponiveis = tipoSugerido === 'animais'
+    ? animalFields.value.map((f) => f.key)
+    : (historyFields[tipoSugerido] || []).map((f) => f.key);
+
+  const selecionados = chavesAlvo.filter((k) => disponiveis.includes(k));
+  selectedFields.value = selecionados.length ? selecionados : disponiveis.slice(0, 6);
+  layoutName.value = nomeSugerido;
+  aiLayoutNote.value = `Layout "${nomeSugerido}" montado para ${tipoLabel.value} com ${selectedFields.value.length} coluna(s) recomendada(s).`;
+  toast.sucesso(aiLayoutNote.value);
+}
 
 function validType(type) {
   return ['animais', 'ordenha', 'pesagem'].includes(type) ? type : 'animais';
@@ -801,7 +902,49 @@ onMounted(async () => {
 .import-dropzone strong { color: var(--text); font-size: var(--fs-md); }
 .import-dropzone span { font-size: var(--fs-xs); color: var(--text-3); }
 
+.export-ai-box {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+}
+
+.export-ai-box__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.export-ai-box__controls {
+  display: flex;
+  gap: 8px;
+}
+
+.export-ai-box__controls .input {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+}
+
+.export-ai-box__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.export-ai-box__note {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ok);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
 @media (max-width: 720px) {
+  .export-ai-box__controls { flex-direction: column; }
   .export-group__fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .export-layout__field { grid-template-columns: minmax(100px, 1fr) 2fr auto; }
 }

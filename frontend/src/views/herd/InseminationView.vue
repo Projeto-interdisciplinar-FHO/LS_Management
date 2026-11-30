@@ -80,19 +80,14 @@
           <div class="field">
             <label class="field__label" for="procedure-type">Tipo de procedimento</label>
             <select id="procedure-type" v-model="procedureType" class="select" :disabled="loading || saving">
-              <option value="insemination">Inseminação artificial</option>
-              <option value="embryo-transfer">Transplante de embrião</option>
+              <option value="insemination">Inseminação artificial (IA)</option>
+              <option value="embryo-transfer">Transplante de embrião (TE)</option>
             </select>
-          </div>
-
-          <div v-if="procedureType === 'embryo-transfer'" class="alert alert--info" role="status">
-            <AppIcon name="info" :size="16" />
-            <span>O formulário de transplante está preparado, mas a API atual só aceita inseminação artificial. Nenhum procedimento será enviado por esta opção.</span>
           </div>
 
           <div class="grid grid--3">
             <div class="field">
-              <label class="field__label" for="insemination-mother">Matriz</label>
+              <label class="field__label" for="insemination-mother">Matriz {{ procedureType === 'embryo-transfer' ? '(receptora)' : '' }}</label>
               <select id="insemination-mother" v-model.number="form.mother" class="select" required :disabled="loading || saving || !animals.length">
                 <option value="" disabled>Selecione a matriz...</option>
                 <option v-for="animal in animals" :key="animal.id" :value="animal.id">
@@ -103,7 +98,7 @@
             <div v-if="procedureType === 'embryo-transfer'" class="field">
               <label class="field__label" for="insemination-donor">Doadora do embrião</label>
               <select id="insemination-donor" v-model="donorId" class="select" :disabled="loading || saving || !animals.length">
-                <option value="" disabled>Selecione a doadora...</option>
+                <option value="">Opcional — selecione a doadora...</option>
                 <option v-for="animal in animals" :key="animal.id" :value="String(animal.id)">
                   {{ animal.name || 'Sem nome' }} · #{{ animal.register_number }}
                 </option>
@@ -125,7 +120,7 @@
               <input id="insemination-date" v-model="form.date" class="input" type="date" required :disabled="saving">
             </div>
             <div v-if="procedureType === 'embryo-transfer'" class="field span-full">
-              <label class="field__label" for="embryo-reference">Identificação do embrião</label>
+              <label class="field__label" for="embryo-reference">Identificação do embrião / observação</label>
               <input id="embryo-reference" v-model="embryoReference" class="input" type="text" maxlength="100" placeholder="Opcional">
             </div>
           </div>
@@ -133,11 +128,11 @@
           <footer class="insem-form__foot">
             <span class="insem-form__hint">
               <AppIcon name="info" :size="15" />
-              <span>{{ loading ? 'Carregando dados reprodutivos...' : `${animals.length} matrizes · ${bulls.length} touros · Idade mínima e parentesco validados pelo servidor.` }}</span>
+              <span>{{ loading ? 'Carregando dados reprodutivos...' : `${animals.length} matrizes · ${bulls.length} touros · Idade mínima (13 meses) e parentesco validados pelo servidor.` }}</span>
             </span>
-            <button type="submit" class="btn btn--primary" :disabled="loading || saving || procedureType !== 'insemination' || !animals.length || !bulls.length">
+            <button type="submit" class="btn btn--primary" :disabled="loading || saving || !animals.length || !bulls.length">
               <AppIcon name="plus" :size="15" />
-              {{ saving ? 'Salvando...' : 'Registrar inseminação' }}
+              {{ saving ? 'Salvando...' : procedureType === 'embryo-transfer' ? 'Registrar transplante' : 'Registrar inseminação' }}
             </button>
           </footer>
         </form>
@@ -156,40 +151,49 @@
         <header class="card__head">
           <div>
             <h2 class="card__title">Diagnóstico de prenhez</h2>
-            <p class="card__desc">Prepare o lançamento do resultado clínico.</p>
+            <p class="card__desc">Confirme clinicamente se a matriz está prenha ou vazia.</p>
           </div>
-          <span class="badge badge--info">Em breve</span>
+          <span class="badge">{{ gestacoesConfirmadas.length }} prenha(s)</span>
         </header>
-        <form class="card__body stack" @submit.prevent>
+        <form class="card__body stack" @submit.prevent="saveDiagnosis">
           <div class="field">
-            <label class="field__label" for="diagnosis-insemination">Inseminação relacionada</label>
-            <select id="diagnosis-insemination" ref="diagnosisSelect" v-model="diagnosis.insemination" class="select" :disabled="loading || !inseminations.length">
-              <option value="">Selecione uma inseminação...</option>
+            <label class="field__label" for="diagnosis-insemination">Procedimento reprodutivo</label>
+            <select id="diagnosis-insemination" ref="diagnosisSelect" v-model="diagnosis.insemination" class="select" required :disabled="loading || savingDiagnosis || !inseminations.length">
+              <option value="" disabled>Selecione uma inseminação ou TE...</option>
               <option v-for="item in orderedInseminations" :key="item.id" :value="item.id">
-                {{ animalName(item.mother) }} · {{ formatDate(item.date) }}
+                {{ animalName(item.mother) }} · {{ formatDate(item.date) }} · {{ item.method === 'TE' ? 'TE' : 'IA' }} ({{ rotuloDiagnostico(item.pregnancy_status) }})
               </option>
             </select>
           </div>
           <div class="grid grid--2">
             <div class="field">
-              <label class="field__label" for="diagnosis-result">Resultado</label>
-              <select id="diagnosis-result" v-model="diagnosis.result" class="select">
-                <option value="">Selecione...</option>
-                <option value="positive">Prenhez confirmada</option>
-                <option value="negative">Vazia</option>
+              <label class="field__label" for="diagnosis-result">Resultado clínico</label>
+              <select id="diagnosis-result" v-model="diagnosis.result" class="select" required :disabled="savingDiagnosis">
+                <option value="" disabled>Selecione...</option>
+                <option value="pregnant">Prenhez confirmada (Prenha)</option>
+                <option value="empty">Vazia</option>
+                <option value="pending">Aguardando diagnóstico</option>
               </select>
             </div>
             <div class="field">
               <label class="field__label" for="diagnosis-date">Data do diagnóstico</label>
-              <input id="diagnosis-date" v-model="diagnosis.date" class="input" type="date">
+              <input id="diagnosis-date" v-model="diagnosis.date" class="input" type="date" required :disabled="savingDiagnosis">
             </div>
           </div>
-          <p class="alert alert--info" role="status">
-            <AppIcon name="info" :size="16" />
-            <span>Disponível em breve. Por enquanto este formulário não altera o status reprodutivo da vaca.</span>
-          </p>
-          <button type="button" class="btn" disabled>Salvar diagnóstico</button>
-          <button type="button" class="btn" disabled>Iniciar nascimento pela prenhez</button>
+          <div class="row">
+            <button type="submit" class="btn btn--primary" :disabled="savingDiagnosis || !diagnosis.insemination || !diagnosis.result">
+              <AppIcon name="check-circle" :size="15" />
+              {{ savingDiagnosis ? 'Salvando...' : 'Salvar diagnóstico' }}
+            </button>
+            <RouterLink
+              v-if="diagnosticoSelecionado?.pregnancy_status === 'pregnant'"
+              to="/nascimento-genealogia"
+              class="btn"
+            >
+              <AppIcon name="animal" :size="15" />
+              Iniciar nascimento pela prenhez
+            </RouterLink>
+          </div>
         </form>
       </section>
       </div>
@@ -249,11 +253,12 @@
           <div v-else class="table-wrap">
           <table class="table">
             <thead>
-              <tr><th>Data</th><th>Matriz</th><th>Touro</th><th>Acompanhamento</th><th>Diagnóstico</th><th>Ações</th></tr>
+              <tr><th>Data</th><th>Método</th><th>Matriz</th><th>Touro</th><th>Acompanhamento</th><th>Diagnóstico</th><th>Ações</th></tr>
             </thead>
             <tbody>
               <tr v-for="item in inseminacoesDaMatriz" :key="item.id">
                 <td class="mono nowrap">{{ formatDate(item.date) }}</td>
+                <td><span class="badge">{{ item.method === 'TE' ? 'TE' : 'IA' }}</span></td>
                 <td>
                   <RouterLink :to="{ name: 'animal-detail', params: { id: idRelacao(item.mother) } }" class="insemination__animal">
                     {{ animalName(item.mother) }}
@@ -264,12 +269,17 @@
                   <span v-if="situacao(item)" class="badge" :class="situacao(item).classe">
                     <span class="badge__dot"></span>{{ situacao(item).rotulo }}
                   </span>
-                  <span v-else class="text-muted">Anterior</span>
+                  <span v-else class="text-muted">—</span>
                 </td>
-                <td class="text-muted">Sem confirmação clínica</td>
+                <td>
+                  <span class="badge" :class="badgeDiagnostico(item.pregnancy_status)">
+                    <span class="badge__dot"></span>
+                    {{ rotuloDiagnostico(item.pregnancy_status) }}
+                  </span>
+                </td>
                 <td>
                   <button type="button" class="btn btn--sm" @click="prepararDiagnostico(item)">
-                    Ver diagnóstico
+                    Diagnóstico
                   </button>
                 </td>
               </tr>
@@ -292,35 +302,70 @@
           <header class="card__head">
             <div>
               <h2 class="card__title">Controle de secagem</h2>
-              <p class="card__desc">A secagem deve ser vinculada a uma prenhez confirmada.</p>
+              <p class="card__desc">Registre a data de secagem vinculada a uma prenhez confirmada.</p>
             </div>
-            <span class="badge badge--info">Em breve</span>
+            <span class="badge badge--ok">{{ gestacoesConfirmadas.length }} gestação(ões) ativa(s)</span>
           </header>
-          <form class="card__body stack" @submit.prevent>
+          <div v-if="!gestacoesConfirmadas.length" class="empty">
+            <AppIcon name="calendar" :size="28" />
+            <p class="empty__title">Nenhuma prenhez confirmada</p>
+            <p class="empty__desc">Confirme um diagnóstico positivo na aba Diagnóstico para controlar a secagem.</p>
+          </div>
+          <form v-else class="card__body stack" @submit.prevent="saveDrying">
             <div class="field">
-              <label class="field__label" for="drying-animal">Matriz</label>
-              <select id="drying-animal" v-model="drying.animal" class="select" :disabled="loading || !animals.length">
-                <option value="">Selecione uma matriz...</option>
-                <option v-for="animal in animals" :key="animal.id" :value="animal.id">
-                  {{ animal.name || 'Sem nome' }} · #{{ animal.register_number }}
+              <label class="field__label" for="drying-insemination">Gestação confirmada</label>
+              <select id="drying-insemination" v-model="drying.insemination" class="select" required :disabled="savingDrying">
+                <option value="" disabled>Selecione uma matriz prenha...</option>
+                <option v-for="item in gestacoesConfirmadas" :key="item.id" :value="item.id">
+                  {{ animalName(item.mother) }} · Parto previsto: {{ formatDate(item.expected_calving_date) }}
+                  {{ item.dry_off_completed ? ' [Secagem concluída]' : '' }}
                 </option>
               </select>
             </div>
             <div class="grid grid--2">
               <div class="field">
                 <label class="field__label" for="drying-date">Data da secagem</label>
-                <input id="drying-date" v-model="drying.date" class="input" type="date">
+                <input id="drying-date" v-model="drying.date" class="input" type="date" required :disabled="savingDrying">
               </div>
               <div class="field">
                 <label class="field__label" for="drying-notes">Observação</label>
-                <input id="drying-notes" v-model="drying.notes" class="input" type="text" placeholder="Opcional">
+                <input id="drying-notes" v-model="drying.notes" class="input" type="text" placeholder="Opcional" :disabled="savingDrying">
               </div>
             </div>
-            <p class="alert alert--info" role="status">
-              <AppIcon name="info" :size="16" />
-              <span>Disponível em breve. O registro será vinculado à gestação confirmada.</span>
-            </p>
-            <button type="button" class="btn" disabled>Registrar secagem</button>
+            <div>
+              <button type="submit" class="btn btn--primary" :disabled="savingDrying || !drying.insemination || !drying.date">
+                <AppIcon name="check-circle" :size="15" />
+                {{ savingDrying ? 'Salvando...' : 'Registrar secagem' }}
+              </button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="table table--responsive">
+                <thead>
+                  <tr>
+                    <th>Matriz</th>
+                    <th>Inseminação</th>
+                    <th>Secagem prevista</th>
+                    <th>Parto previsto</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in gestacoesConfirmadas" :key="`dry-${item.id}`">
+                    <td data-label="Matriz" class="cell-strong">{{ animalName(item.mother) }}</td>
+                    <td data-label="Inseminação" class="mono">{{ formatDate(item.date) }}</td>
+                    <td data-label="Secagem" class="mono">{{ formatDate(item.drying_date || item.suggested_drying_date) }}</td>
+                    <td data-label="Parto previsto" class="mono">{{ formatDate(item.expected_calving_date) }}</td>
+                    <td data-label="Status">
+                      <span class="badge" :class="item.dry_off_completed ? 'badge--ok' : 'badge--warn'">
+                        <span class="badge__dot"></span>
+                        {{ item.dry_off_completed ? 'Secagem realizada' : 'Aguardando secagem' }}
+                      </span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </form>
       </section>
       </div>
@@ -332,6 +377,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '@/services/api';
+import { toast } from '@/services/toast';
 import AppShell from '@/components/layout/AppShell.vue';
 import AppIcon from '@/components/ui/AppIcon.vue';
 import AppTabs from '@/components/ui/AppTabs.vue';
@@ -358,6 +404,8 @@ watch(() => route.query.aba, (novaAba) => {
 });
 const loading = ref(true);
 const saving = ref(false);
+const savingDiagnosis = ref(false);
+const savingDrying = ref(false);
 const error = ref('');
 const notice = ref('');
 const form = ref({ mother: '', father: '', date: todayIso() });
@@ -367,11 +415,29 @@ const embryoReference = ref('');
 const diagnosis = ref({ insemination: '', result: '', date: todayIso() });
 const diagnosisSelect = ref(null);
 const filtroMatriz = ref('');
-const drying = ref({ animal: '', date: todayIso(), notes: '' });
+const drying = ref({ insemination: '', date: todayIso(), notes: '' });
 
 const orderedInseminations = computed(() =>
   [...inseminations.value].sort((a, b) => String(b.date).localeCompare(String(a.date)))
 );
+const gestacoesConfirmadas = computed(() =>
+  orderedInseminations.value.filter((item) => item.pregnancy_status === 'pregnant')
+);
+const diagnosticoSelecionado = computed(() =>
+  inseminations.value.find((item) => String(item.id) === String(diagnosis.value.insemination)) || null
+);
+
+function rotuloDiagnostico(status) {
+  if (status === 'pregnant') return 'Prenha';
+  if (status === 'empty') return 'Vazia';
+  return 'Aguardando diagnóstico';
+}
+
+function badgeDiagnostico(status) {
+  if (status === 'pregnant') return 'badge--ok';
+  if (status === 'empty') return 'badge--danger';
+  return 'badge--warn';
+}
 const inseminacoesDaMatriz = computed(() =>
   orderedInseminations.value.filter((item) => String(idRelacao(item.mother)) === filtroMatriz.value)
 );
@@ -385,6 +451,7 @@ const ROTULOS_SITUACAO = {
 };
 
 function situacao(item) {
+  if (item.pregnancy_status && item.pregnancy_status !== 'pending') return null;
   const matriz = String(idRelacao(item.mother));
   if (ultimaPorMatriz.value.get(matriz)?.id !== item.id) return null;
   const info = situacaoDaInseminacao(item.date);
@@ -396,6 +463,7 @@ function situacao(item) {
 const resumo = computed(() => {
   const totais = { ultrassom: 0, aguardando: 0, diagnosticoAtrasado: 0 };
   for (const item of ultimaPorMatriz.value.values()) {
+    if (item.pregnancy_status && item.pregnancy_status !== 'pending') continue;
     const info = situacaoDaInseminacao(item.date);
     if (!info) continue;
     if (info.fase === 'ultrassom') totais.ultrassom += 1;
@@ -468,24 +536,88 @@ async function loadData() {
 }
 
 async function saveInsemination() {
-  if (saving.value || procedureType.value !== 'insemination') return;
+  if (saving.value) return;
   saving.value = true;
   error.value = '';
   notice.value = '';
   try {
+    const isTE = procedureType.value === 'embryo-transfer';
+    const notesParts = [];
+    if (isTE && donorId.value) notesParts.push(`Doadora: ${animalName(donorId.value)}`);
+    if (isTE && embryoReference.value.trim()) notesParts.push(`Embrião: ${embryoReference.value.trim()}`);
+
     const response = await api.post('inseminations/', {
       mother: form.value.mother,
       father: form.value.father,
       date: form.value.date,
+      method: isTE ? 'TE' : 'IA',
+      notes: notesParts.join(' · '),
     });
     inseminations.value = [response.data, ...inseminations.value];
-    notice.value = 'Inseminação registrada com sucesso.';
+    const msg = isTE ? 'Transplante de embrião registrado com sucesso.' : 'Inseminação registrada com sucesso.';
+    notice.value = msg;
+    toast.sucesso(msg);
     form.value = { mother: '', father: '', date: todayIso() };
+    donorId.value = '';
+    embryoReference.value = '';
   } catch (saveError) {
-    console.error('Erro ao registrar inseminação:', saveError);
-    error.value = apiErrorMessage(saveError, 'Não foi possível registrar a inseminação.');
+    console.error('Erro ao registrar procedimento reprodutivo:', saveError);
+    error.value = apiErrorMessage(saveError, 'Não foi possível registrar o procedimento.');
+    toast.erro(error.value);
   } finally {
     saving.value = false;
+  }
+}
+
+async function saveDiagnosis() {
+  if (savingDiagnosis.value || !diagnosis.value.insemination || !diagnosis.value.result) return;
+  savingDiagnosis.value = true;
+  error.value = '';
+  notice.value = '';
+  try {
+    const response = await api.patch(`inseminations/${diagnosis.value.insemination}/`, {
+      pregnancy_status: diagnosis.value.result,
+      diagnosis_date: diagnosis.value.date || todayIso(),
+    });
+    inseminations.value = inseminations.value.map((item) =>
+      String(item.id) === String(response.data.id) ? response.data : item
+    );
+    const msg = `Diagnóstico atualizado: ${rotuloDiagnostico(response.data.pregnancy_status)}.`;
+    notice.value = msg;
+    toast.sucesso(msg);
+  } catch (err) {
+    console.error('Erro ao salvar diagnóstico:', err);
+    error.value = apiErrorMessage(err, 'Não foi possível salvar o diagnóstico.');
+    toast.erro(error.value);
+  } finally {
+    savingDiagnosis.value = false;
+  }
+}
+
+async function saveDrying() {
+  if (savingDrying.value || !drying.value.insemination || !drying.value.date) return;
+  savingDrying.value = true;
+  error.value = '';
+  notice.value = '';
+  try {
+    const response = await api.patch(`inseminations/${drying.value.insemination}/`, {
+      drying_date: drying.value.date,
+      dry_off_completed: true,
+      notes: drying.value.notes || undefined,
+    });
+    inseminations.value = inseminations.value.map((item) =>
+      String(item.id) === String(response.data.id) ? response.data : item
+    );
+    const msg = 'Secagem registrada com sucesso para a gestação selecionada.';
+    notice.value = msg;
+    toast.sucesso(msg);
+    drying.value = { insemination: '', date: todayIso(), notes: '' };
+  } catch (err) {
+    console.error('Erro ao registrar secagem:', err);
+    error.value = apiErrorMessage(err, 'Não foi possível registrar a secagem.');
+    toast.erro(error.value);
+  } finally {
+    savingDrying.value = false;
   }
 }
 

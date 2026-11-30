@@ -10,9 +10,15 @@
       </slot>
     </header>
 
-    <div v-if="carregando" class="loading">
-      <span class="spinner" aria-hidden="true"></span>
-      {{ textoCarregando }}
+    <div v-if="carregando" class="skeleton-table" role="status" aria-busy="true">
+      <span class="visually-hidden">{{ textoCarregando }}</span>
+      <div v-for="n in 5" :key="n" class="skeleton-table__row" aria-hidden="true">
+        <span class="skeleton skeleton-line skeleton-line--sm"></span>
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line skeleton-line--sm"></span>
+        <span class="skeleton skeleton-line skeleton-line--pill"></span>
+        <span class="skeleton skeleton-line skeleton-line--sm"></span>
+      </div>
     </div>
 
     <div v-else-if="vazio" class="empty">

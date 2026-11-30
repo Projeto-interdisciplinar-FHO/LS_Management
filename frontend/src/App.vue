@@ -1,6 +1,7 @@
 <template>
   <RouterView />
   <ConfirmDialog />
+  <ToastContainer />
 </template>
 
 <script setup>
@@ -12,7 +13,8 @@
  *
  * Agora a paleta inteira vive em tokens.css e troca junto com `data-theme`
  * no <html>. Este arquivo voltou a ser o que devia: a raiz que monta a rota
- * e os dois diálogos globais.
+ * e os diálogos/notificações globais.
  */
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
+import ToastContainer from '@/components/ui/ToastContainer.vue';
 </script>
