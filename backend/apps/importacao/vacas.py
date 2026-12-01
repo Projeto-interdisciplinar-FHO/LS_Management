@@ -7,8 +7,8 @@ peso inicial (WeightHistory) e registro de movimentação inicial opcional.
 """
 
 import datetime
-from decimal import Decimal
-from django.db import transaction
+from decimal import Decimal, ROUND_HALF_UP
+from django.db import IntegrityError, connection, transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status
@@ -30,13 +30,16 @@ from .excel_utils import (
     CELL_ALIGN_LEFT,
     CELL_ALIGN_RIGHT,
     HEADER_FILL_PRIMARY,
+    CAMPOS_GENEALOGIA,
     carregar_planilha_xlsx,
+    criar_workbook_importacao,
     criar_workbook_formatado,
     mapear_colunas,
     normalizar_cabecalho,
     parse_booleano,
     parse_data,
     parse_decimal,
+    parse_genealogia,
     parse_inteiro,
 )
 
@@ -181,6 +184,7 @@ CAMPOS_VACA = {
         'exemplo': 'Lotação inicial',
         'descricao': 'Motivo da entrada/movimentação (opcional, padrão: "Lotação inicial").'
     },
+    **CAMPOS_GENEALOGIA,
 }
 
 MAPA_STATUS = {
@@ -240,7 +244,7 @@ class ImportacaoVacasView(APIView):
             )
 
         nome_arquivo = arquivo.name.lower()
-        if not (nome_arquivo.endswith('.xlsx') or nome_arquivo.endswith('.xls') or nome_arquivo.endswith('.csv')):
+        if not (nome_arquivo.endswith('.xlsx') or nome_arquivo.endswith('.csv')):
             return Response(
                 {'erro': 'Formato inválido. O arquivo deve ser uma planilha Excel (.xlsx) ou CSV.'},
                 status=status.HTTP_400_BAD_REQUEST
@@ -255,6 +259,12 @@ class ImportacaoVacasView(APIView):
             cabecalhos, linhas_dados = carregar_planilha_xlsx(arquivo)
         except ValueError as e:
             return Response({'erro': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not linhas_dados:
+            return Response(
+                {'erro': 'A planilha contém cabeçalhos, mas não possui linhas de dados para importar.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         # Mapear colunas do cabeçalho
         indice_para_campo, campos_faltantes = mapear_colunas(cabecalhos, CAMPOS_VACA)
@@ -281,8 +291,8 @@ class ImportacaoVacasView(APIView):
         estabulos_por_nome = {normalizar_cabecalho(e.name): e for e in estabulos}
         estabulos_por_id = {e.id: e for e in estabulos}
 
-        tipo_mov_entrada = MovementType.objects.filter(name__icontains='Entrada').first() or MovementType.objects.first()
-        parto_ocorrencia = BirthOccurrence.objects.filter(description__icontains='normal').first() or BirthOccurrence.objects.first()
+        tipo_mov_entrada = MovementType.objects.filter(name__icontains='Entrada').first()
+        parto_ocorrencia = BirthOccurrence.objects.filter(description__icontains='normal').first()
 
         vacas_para_criar = []
         relatorio_sucessos = []
@@ -296,6 +306,8 @@ class ImportacaoVacasView(APIView):
                 dados_linha[chave] = linha[idx] if idx < len(linha) else None
 
             erros_da_linha = []
+            genealogia, erros_genealogia = parse_genealogia(dados_linha)
+            erros_da_linha.extend(erros_genealogia)
 
             # 1. Validação do Número do Brinco
             brinco_bruto = dados_linha.get('numero_do_brinco')
@@ -333,9 +345,9 @@ class ImportacaoVacasView(APIView):
                 erros_da_linha.append("Raça é obrigatória.")
             else:
                 try:
-                    raca_id = int(float(str(raca_bruta).strip()))
+                    raca_id = parse_inteiro(raca_bruta)
                     raca_obj = racas_por_id.get(raca_id)
-                except (ValueError, TypeError):
+                except ValueError:
                     raca_id = None
                 
                 if not raca_obj:
@@ -356,6 +368,10 @@ class ImportacaoVacasView(APIView):
                     data_nasc = parse_data(data_nasc_bruta)
                     if data_nasc > hoje:
                         erros_da_linha.append(f"Data de nascimento ({data_nasc.strftime('%d/%m/%Y')}) não pode ser futura.")
+                    if not parto_ocorrencia:
+                        erros_da_linha.append(
+                            "Não há ocorrência de nascimento normal cadastrada para salvar a data de nascimento."
+                        )
                 except ValueError as e:
                     erros_da_linha.append(f"Data de nascimento: {str(e)}")
 
@@ -364,7 +380,11 @@ class ImportacaoVacasView(APIView):
             peso = None
             if peso_bruto not in (None, ""):
                 try:
-                    peso = parse_decimal(peso_bruto, positivo=True)
+                    peso = parse_decimal(
+                        peso_bruto,
+                        positivo=True,
+                        max_value=Decimal('99999999.99'),
+                    ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
                     if peso <= 0:
                         erros_da_linha.append("O peso deve ser maior que zero.")
                 except ValueError as e:
@@ -375,8 +395,13 @@ class ImportacaoVacasView(APIView):
             if situacao_bruta in (None, ""):
                 status_vaca = 'active'
             else:
-                sit_norm = str(situacao_bruta).strip().lower()
-                status_vaca = MAPA_STATUS.get(sit_norm, 'active')
+                sit_norm = normalizar_cabecalho(situacao_bruta)
+                status_vaca = MAPA_STATUS.get(sit_norm)
+                if status_vaca is None:
+                    erros_da_linha.append(
+                        f"Situação '{situacao_bruta}' inválida. Informe Ativo, Inativo, Vendido ou Morto."
+                    )
+                    status_vaca = 'active'
 
             # 7. Escore ECC (Opcional, default: 0.0)
             escore_bruto = dados_linha.get('escore')
@@ -384,23 +409,31 @@ class ImportacaoVacasView(APIView):
                 escore = Decimal('0.00')
             else:
                 try:
-                    escore = parse_decimal(escore_bruto, positivo=True)
+                    escore = parse_decimal(
+                        escore_bruto,
+                        positivo=True,
+                        max_value=Decimal('999999.99'),
+                    ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
                 except ValueError as e:
                     erros_da_linha.append(f"Escore: {str(e)}")
                     escore = Decimal('0.00')
 
             # 8. Status Reprodutivo (Opcional, default: True)
             reprodutivo_bruto = dados_linha.get('status_reprodutivo')
-            status_reprodutivo = parse_booleano(reprodutivo_bruto, default=True)
+            try:
+                status_reprodutivo = parse_booleano(reprodutivo_bruto, default=True)
+            except ValueError as e:
+                erros_da_linha.append(f"Apta Reprodução: {str(e)}")
+                status_reprodutivo = True
 
             # 9. Estábulo Inicial (Opcional)
             estabulo_bruto = dados_linha.get('estabulo')
             estabulo_obj = None
             if estabulo_bruto not in (None, ""):
                 try:
-                    est_id = int(float(str(estabulo_bruto).strip()))
+                    est_id = parse_inteiro(estabulo_bruto)
                     estabulo_obj = estabulos_por_id.get(est_id)
-                except (ValueError, TypeError):
+                except ValueError:
                     est_id = None
                 
                 if not estabulo_obj:
@@ -411,6 +444,10 @@ class ImportacaoVacasView(APIView):
                     estabulos_disp = ", ".join([e.name for e in estabulos])
                     erros_da_linha.append(
                         f"Estábulo '{estabulo_bruto}' não encontrado. Estabulos disponíveis: {estabulos_disp}."
+                    )
+                elif not tipo_mov_entrada:
+                    erros_da_linha.append(
+                        "Não há tipo de movimentação de entrada cadastrado para registrar a lotação inicial."
                     )
 
             # 10. Data de Entrada / Movimentação
@@ -440,7 +477,8 @@ class ImportacaoVacasView(APIView):
                     register_number=brinco_num,
                     status=status_vaca,
                     score=escore,
-                    reproductive_status=status_reprodutivo
+                    reproductive_status=status_reprodutivo,
+                    **genealogia
                 )
                 vacas_para_criar.append((vaca_obj, data_nasc, peso, estabulo_obj, data_mov, motivo_mov))
                 relatorio_sucessos.append({
@@ -453,7 +491,8 @@ class ImportacaoVacasView(APIView):
                     'status': status_vaca,
                     'escore': float(escore),
                     'reprodutivo': status_reprodutivo,
-                    'estabulo': estabulo_obj.name if estabulo_obj else 'Sem estábulo inicial'
+                    'estabulo': estabulo_obj.name if estabulo_obj else 'Sem estábulo inicial',
+                    'genealogia': genealogia,
                 })
 
         if abortar_em_erro and relatorio_erros:
@@ -470,38 +509,92 @@ class ImportacaoVacasView(APIView):
 
         total_salvos = 0
         if not dry_run and vacas_para_criar:
-            with transaction.atomic():
-                for vaca_obj, data_nasc, peso, estabulo_obj, data_mov, motivo_mov in vacas_para_criar:
-                    # 1. Se informada data de nascimento, cria o registro de nascimento (Birth)
-                    if data_nasc:
-                        peso_nasc = peso if (peso and peso < Decimal('100.00')) else Decimal('35.00')
-                        birth_obj = Birth.objects.create(
-                            date=data_nasc,
-                            weight=peso_nasc,
-                            occurrence=parto_ocorrencia
-                        )
-                        vaca_obj.birth = birth_obj
+            try:
+                with transaction.atomic():
+                    if connection.features.can_return_rows_from_bulk_insert:
+                        nascimentos = []
+                        for vaca_obj, data_nasc, peso, _, _, _ in vacas_para_criar:
+                            if data_nasc:
+                                peso_nasc = peso if peso and peso < Decimal('100.00') else Decimal('35.00')
+                                nascimento = Birth(
+                                    date=data_nasc,
+                                    weight=peso_nasc,
+                                    occurrence=parto_ocorrencia,
+                                )
+                                nascimentos.append((vaca_obj, nascimento))
 
-                    vaca_obj.save()
-                    total_salvos += 1
+                        if nascimentos:
+                            Birth.objects.bulk_create(
+                                [nascimento for _, nascimento in nascimentos],
+                                batch_size=500,
+                            )
+                            for vaca_obj, nascimento in nascimentos:
+                                vaca_obj.birth = nascimento
 
-                    # 2. Se informado peso, cria o histórico de pesagem inicial (WeightHistory)
-                    if peso:
-                        WeightHistory.objects.create(
-                            animal=vaca_obj,
-                            weight=peso,
-                            weighing_date=data_mov or data_nasc or hoje
-                        )
+                        vacas = [registro[0] for registro in vacas_para_criar]
+                        Cow.objects.bulk_create(vacas, batch_size=500)
 
-                    # 3. Se informado estábulo inicial, registra a lotação (AnimalMovement)
-                    if estabulo_obj and tipo_mov_entrada:
-                        AnimalMovement.objects.create(
-                            animal=vaca_obj,
-                            quadrant=estabulo_obj,
-                            movement_type=tipo_mov_entrada,
-                            movement_date=data_mov,
-                            movement_reason=motivo_mov
-                        )
+                        pesagens = [
+                            WeightHistory(
+                                animal=vaca_obj,
+                                weight=peso,
+                                weighing_date=data_mov or data_nasc or hoje,
+                            )
+                            for vaca_obj, data_nasc, peso, _, data_mov, _ in vacas_para_criar
+                            if peso
+                        ]
+                        if pesagens:
+                            WeightHistory.objects.bulk_create(pesagens, batch_size=500)
+
+                        movimentacoes = [
+                            AnimalMovement(
+                                animal=vaca_obj,
+                                quadrant=estabulo_obj,
+                                movement_type=tipo_mov_entrada,
+                                movement_date=data_mov,
+                                movement_reason=motivo_mov,
+                            )
+                            for vaca_obj, _, _, estabulo_obj, data_mov, motivo_mov in vacas_para_criar
+                            if estabulo_obj
+                        ]
+                        if movimentacoes:
+                            AnimalMovement.objects.bulk_create(movimentacoes, batch_size=500)
+                    else:
+                        for vaca_obj, data_nasc, peso, estabulo_obj, data_mov, motivo_mov in vacas_para_criar:
+                            if data_nasc:
+                                peso_nasc = peso if peso and peso < Decimal('100.00') else Decimal('35.00')
+                                vaca_obj.birth = Birth.objects.create(
+                                    date=data_nasc,
+                                    weight=peso_nasc,
+                                    occurrence=parto_ocorrencia,
+                                )
+
+                            vaca_obj.save()
+                            if peso:
+                                WeightHistory.objects.create(
+                                    animal=vaca_obj,
+                                    weight=peso,
+                                    weighing_date=data_mov or data_nasc or hoje,
+                                )
+                            if estabulo_obj:
+                                AnimalMovement.objects.create(
+                                    animal=vaca_obj,
+                                    quadrant=estabulo_obj,
+                                    movement_type=tipo_mov_entrada,
+                                    movement_date=data_mov,
+                                    movement_reason=motivo_mov,
+                                )
+
+                total_salvos = len(vacas_para_criar)
+            except IntegrityError:
+                return Response(
+                    {
+                        'sucesso': False,
+                        'mensagem': 'Conflito ao salvar a importação (possível brinco duplicado). Nenhum registro foi salvo; atualize os dados e tente novamente.',
+                        'total_importados': 0,
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
         elif dry_run:
             total_salvos = len(vacas_para_criar)
 
@@ -526,69 +619,6 @@ class ImportacaoVacasView(APIView):
 
     def _gerar_modelo_xlsx(self):
         """Gera a planilha modelo oficial (.xlsx) formatada para cadastro de bovinos."""
-        colunas = [
-            {
-                'titulo': CAMPOS_VACA['numero_do_brinco']['titulo'],
-                'largura': 22,
-                'alinhamento': CELL_ALIGN_CENTER,
-                'formato': 'inteiro'
-            },
-            {
-                'titulo': CAMPOS_VACA['nome']['titulo'],
-                'largura': 26,
-                'alinhamento': CELL_ALIGN_LEFT
-            },
-            {
-                'titulo': CAMPOS_VACA['raca']['titulo'],
-                'largura': 22,
-                'alinhamento': CELL_ALIGN_LEFT
-            },
-            {
-                'titulo': CAMPOS_VACA['data_nascimento']['titulo'],
-                'largura': 22,
-                'alinhamento': CELL_ALIGN_CENTER,
-                'formato': 'data'
-            },
-            {
-                'titulo': CAMPOS_VACA['peso']['titulo'],
-                'largura': 18,
-                'alinhamento': CELL_ALIGN_RIGHT,
-                'formato': 'decimal'
-            },
-            {
-                'titulo': CAMPOS_VACA['situacao']['titulo'],
-                'largura': 18,
-                'alinhamento': CELL_ALIGN_CENTER
-            },
-            {
-                'titulo': CAMPOS_VACA['escore']['titulo'],
-                'largura': 18,
-                'alinhamento': CELL_ALIGN_RIGHT,
-                'formato': 'decimal'
-            },
-            {
-                'titulo': CAMPOS_VACA['status_reprodutivo']['titulo'],
-                'largura': 18,
-                'alinhamento': CELL_ALIGN_CENTER
-            },
-            {
-                'titulo': CAMPOS_VACA['estabulo']['titulo'],
-                'largura': 28,
-                'alinhamento': CELL_ALIGN_LEFT
-            },
-            {
-                'titulo': CAMPOS_VACA['data_entrada']['titulo'],
-                'largura': 20,
-                'alinhamento': CELL_ALIGN_CENTER,
-                'formato': 'data'
-            },
-            {
-                'titulo': CAMPOS_VACA['motivo_movimentacao']['titulo'],
-                'largura': 26,
-                'alinhamento': CELL_ALIGN_LEFT
-            },
-        ]
-
         racas = list(Breed.objects.all()[:3])
         raca_1 = racas[0].name if len(racas) > 0 else 'Girolando'
         raca_2 = racas[1].name if len(racas) > 1 else 'Guzerá'
@@ -604,14 +634,50 @@ class ImportacaoVacasView(APIView):
         nasc_3 = hoje - datetime.timedelta(days=365 * 2) # 2 anos
 
         linhas_exemplo = [
-            [3001, 'Mimosa', raca_1, nasc_1, 480.50, 'Ativo', 3.50, 'Sim', est_1, hoje, 'Lotação inicial'],
-            [3002, 'Estrela', raca_2, nasc_2, 510.00, 'Ativo', 3.75, 'Sim', est_1, hoje, 'Lotação inicial'],
-            [3003, 'Canela', raca_3, nasc_3, 465.00, 'Ativo', 3.25, 'Sim', est_2, hoje, 'Lotação inicial'],
+            {
+                'numero_do_brinco': 3001,
+                'nome': 'Mimosa',
+                'raca': raca_1,
+                'data_nascimento': nasc_1,
+                'peso': 480.50,
+                'situacao': 'Ativo',
+                'escore': 3.50,
+                'status_reprodutivo': 'Sim',
+                'estabulo': est_1,
+                'data_entrada': hoje,
+                'motivo_movimentacao': 'Lotação inicial',
+            },
+            {
+                'numero_do_brinco': 3002,
+                'nome': 'Estrela',
+                'raca': raca_2,
+                'data_nascimento': nasc_2,
+                'peso': 510.00,
+                'situacao': 'Ativo',
+                'escore': 3.75,
+                'status_reprodutivo': 'Sim',
+                'estabulo': est_1,
+                'data_entrada': hoje,
+                'motivo_movimentacao': 'Lotação inicial',
+            },
+            {
+                'numero_do_brinco': 3003,
+                'nome': 'Canela',
+                'raca': raca_3,
+                'data_nascimento': nasc_3,
+                'peso': 465.00,
+                'situacao': 'Ativo',
+                'escore': 3.25,
+                'status_reprodutivo': 'Sim',
+                'estabulo': est_2,
+                'data_entrada': hoje,
+                'motivo_movimentacao': 'Lotação inicial',
+            },
         ]
 
-        buffer = criar_workbook_formatado(
+        buffer = criar_workbook_importacao(
             titulo_aba="Cadastro de Vacas",
-            colunas=colunas,
+            campos=CAMPOS_VACA,
             dados_linhas=linhas_exemplo,
             cor_cabecalho=HEADER_FILL_PRIMARY
         )

@@ -72,7 +72,10 @@ INSTALLED_APPS = [
     # carrega os modelos (e, com isso, a das relações reversas e do /admin).
     'apps.accounts.authentication',
     'apps.herd.quadrants',
+    'apps.herd.species',
     'apps.herd.breeds',
+    'apps.herd.purpose_types',
+    'apps.herd.animals',
     'apps.herd.cattle',
     'apps.production.weight_history',
     'apps.production.milk_production_history',

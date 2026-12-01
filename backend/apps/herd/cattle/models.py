@@ -20,6 +20,21 @@ class Bull(models.Model):
     breed = models.ForeignKey(Breed, on_delete=models.PROTECT, related_name="bulls")
     register_number = models.IntegerField(unique=True)
     active = models.BooleanField(default=True)
+    # Genealogia opcional até 3º grau (números de brinco)
+    brinco_pai = models.IntegerField(null=True, blank=True)
+    brinco_mae = models.IntegerField(null=True, blank=True)
+    brinco_avo_paterno = models.IntegerField(null=True, blank=True)
+    brinco_avo_paterna = models.IntegerField(null=True, blank=True)
+    brinco_avo_materno = models.IntegerField(null=True, blank=True)
+    brinco_avo_materna = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_pai_avo_paterno = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_mae_avo_paterno = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_pai_avo_paterna = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_mae_avo_paterna = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_pai_avo_materno = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_mae_avo_materno = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_pai_avo_materna = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_mae_avo_materna = models.IntegerField(null=True, blank=True)
 
     class Meta:
         db_table = "bulls"
@@ -30,6 +45,21 @@ class Bull(models.Model):
 
 
 class Cow(models.Model):
+    # Campos de genealogia opcional até 3º grau (números de brinco)
+    brinco_pai = models.IntegerField(null=True, blank=True)
+    brinco_mae = models.IntegerField(null=True, blank=True)
+    brinco_avo_paterno = models.IntegerField(null=True, blank=True)
+    brinco_avo_paterna = models.IntegerField(null=True, blank=True)
+    brinco_avo_materno = models.IntegerField(null=True, blank=True)
+    brinco_avo_materna = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_pai_avo_paterno = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_mae_avo_paterno = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_pai_avo_paterna = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_mae_avo_paterna = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_pai_avo_materno = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_mae_avo_materno = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_pai_avo_materna = models.IntegerField(null=True, blank=True)
+    brinco_bisavo_mae_avo_materna = models.IntegerField(null=True, blank=True)
     STATUS_CHOICES = [
         ("active", "Active"),
         ("inactive", "Inactive"),
