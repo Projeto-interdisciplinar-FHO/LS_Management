@@ -7,7 +7,7 @@ Garante colunas e campos totalmente separados no Excel, com suporte a:
 """
 
 import datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 from django.db import transaction
 from django.http import HttpResponse
 from django.utils import timezone
@@ -177,7 +177,7 @@ class ImportacaoOrdenhasView(APIView):
             )
 
         nome_arquivo = arquivo.name.lower()
-        if not (nome_arquivo.endswith('.xlsx') or nome_arquivo.endswith('.xls') or nome_arquivo.endswith('.csv')):
+        if not (nome_arquivo.endswith('.xlsx') or nome_arquivo.endswith('.csv')):
             return Response(
                 {'erro': 'Formato inválido. O arquivo deve ser uma planilha Excel (.xlsx) ou CSV.'},
                 status=status.HTTP_400_BAD_REQUEST
@@ -192,6 +192,12 @@ class ImportacaoOrdenhasView(APIView):
             cabecalhos, linhas_dados = carregar_planilha_xlsx(arquivo)
         except ValueError as e:
             return Response({'erro': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not linhas_dados:
+            return Response(
+                {'erro': 'A planilha contém cabeçalhos, mas não possui linhas de dados para importar.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         # Mapear colunas do cabeçalho
         indice_para_campo, campos_faltantes = mapear_colunas(cabecalhos, CAMPOS_ORDENHA)
@@ -217,7 +223,7 @@ class ImportacaoOrdenhasView(APIView):
             )
 
         # Cache de vacas e estábulos
-        todas_vacas = list(Cow.objects.select_related('breed').all())
+        todas_vacas = list(Cow.objects.order_by('name', 'id'))
         vacas_por_brinco = {vaca.register_number: vaca for vaca in todas_vacas}
         vacas_por_id = {vaca.id: vaca for vaca in todas_vacas}
 
@@ -227,11 +233,23 @@ class ImportacaoOrdenhasView(APIView):
 
         # Mapear vacas ativas em cada estábulo (pela movimentação mais recente)
         vacas_por_estabulo = {e.id: [] for e in estabulos}
-        for cow in todas_vacas:
-            if cow.status == 'active':
-                ult_mov = cow.movements.order_by('-movement_date', '-id').first()
-                if ult_mov and ult_mov.quadrant_id in vacas_por_estabulo:
-                    vacas_por_estabulo[ult_mov.quadrant_id].append(cow)
+        vacas_ativas = [cow for cow in todas_vacas if cow.status == 'active']
+        ultimos_estabulos = {}
+        if vacas_ativas:
+            ids_vacas_ativas = [cow.id for cow in vacas_ativas]
+            for inicio in range(0, len(ids_vacas_ativas), 500):
+                movimentos = AnimalMovement.objects.filter(
+                    animal_id__in=ids_vacas_ativas[inicio:inicio + 500]
+                ).order_by(
+                    'animal_id', '-movement_date', '-id'
+                ).values_list('animal_id', 'quadrant_id')
+                for animal_id, quadrant_id in movimentos:
+                    ultimos_estabulos.setdefault(animal_id, quadrant_id)
+
+        for cow in vacas_ativas:
+            quadrant_id = ultimos_estabulos.get(cow.id)
+            if quadrant_id in vacas_por_estabulo:
+                vacas_por_estabulo[quadrant_id].append(cow)
 
         registros_para_salvar = []
         relatorio_sucessos = []
@@ -265,13 +283,14 @@ class ImportacaoOrdenhasView(APIView):
             vaca_especifica = None
             vacas_do_lote = []
             estabulo_obj = None
+            modo_rateio = 'total'
 
             # 1. Resolver Estábulo (se informado)
             if tem_estabulo:
                 try:
-                    est_id = int(float(str(estabulo_bruto).strip()))
+                    est_id = parse_inteiro(estabulo_bruto)
                     estabulo_obj = estabulos_por_id.get(est_id)
-                except (ValueError, TypeError):
+                except ValueError:
                     estabulo_obj = None
                 
                 if not estabulo_obj:
@@ -308,7 +327,11 @@ class ImportacaoOrdenhasView(APIView):
                 erros_da_linha.append("A quantidade de litros é obrigatória.")
             else:
                 try:
-                    litros = parse_decimal(litros_bruto, positivo=True)
+                    litros = parse_decimal(
+                        litros_bruto,
+                        positivo=True,
+                        max_value=Decimal('99999999.99'),
+                    ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
                     if litros <= 0:
                         erros_da_linha.append("A quantidade de litros deve ser maior que zero.")
                 except ValueError as e:
@@ -352,6 +375,25 @@ class ImportacaoOrdenhasView(APIView):
             if dt_inicio and dt_fim and dt_fim <= dt_inicio:
                 erros_da_linha.append("O horário de término deve ser posterior ao horário de início.")
 
+            if not tem_brinco and tem_estabulo:
+                rateio_bruto = dados_linha.get('rateio_estabulo')
+                modo_rateio = normalizar_cabecalho(rateio_bruto or 'total')
+                if modo_rateio in ('individual', 'cada'):
+                    modo_rateio = 'por_vaca'
+                if modo_rateio not in ('total', 'por_vaca'):
+                    erros_da_linha.append(
+                        f"Rateio do estábulo '{rateio_bruto}' inválido. Informe Total ou Por Vaca."
+                    )
+                elif (
+                    modo_rateio == 'total'
+                    and vacas_do_lote
+                    and litros is not None
+                    and litros < Decimal('0.01') * len(vacas_do_lote)
+                ):
+                    erros_da_linha.append(
+                        'O total não pode ser dividido em pelo menos 0,01 litro para cada vaca do estábulo.'
+                    )
+
             # Se houve erro nesta linha
             if erros_da_linha:
                 relatorio_erros.append({
@@ -386,19 +428,28 @@ class ImportacaoOrdenhasView(APIView):
                 })
             elif vacas_do_lote:
                 # Caso B: Ordenha por Estábulo (Lote)
-                modo_rateio = str(dados_linha.get('rateio_estabulo') or 'total').strip().lower()
                 qtd_vacas = len(vacas_do_lote)
 
-                if modo_rateio in ('por_vaca', 'individual', 'cada'):
-                    litros_por_vaca = litros
+                if modo_rateio == 'por_vaca':
+                    litros_por_vaca_por_animal = [litros] * qtd_vacas
                 else:
-                    # Rateio igualitário do total informado no lote
-                    litros_por_vaca = Decimal(str(round(float(litros) / qtd_vacas, 2)))
+                    # Preserve o total de litros ao dividir valores que não fecham em centavos.
+                    litros_por_vaca = (litros / qtd_vacas).quantize(
+                        Decimal('0.01'),
+                        rounding=ROUND_DOWN,
+                    )
+                    centavos_restantes = int(
+                        (litros - litros_por_vaca * qtd_vacas) / Decimal('0.01')
+                    )
+                    litros_por_vaca_por_animal = [
+                        litros_por_vaca + (Decimal('0.01') if indice < centavos_restantes else Decimal('0.00'))
+                        for indice in range(qtd_vacas)
+                    ]
 
-                for cow in vacas_do_lote:
+                for cow, litros_animal in zip(vacas_do_lote, litros_por_vaca_por_animal):
                     milking_obj = Milking(
                         animal=cow,
-                        milk_production=litros_por_vaca,
+                        milk_production=litros_animal,
                         production_date=data_ordenha,
                         start_time=dt_inicio,
                         end_time=dt_fim
@@ -411,7 +462,11 @@ class ImportacaoOrdenhasView(APIView):
                     'estabulo': estabulo_obj.name,
                     'vacas_atendidas': qtd_vacas,
                     'litros_total': float(litros),
-                    'litros_por_vaca': float(litros_por_vaca),
+                    'litros_por_vaca': float(litros_por_vaca_por_animal[0]),
+                    'distribuicao_litros': [
+                        {'brinco': cow.register_number, 'litros': float(litros_animal)}
+                        for cow, litros_animal in zip(vacas_do_lote, litros_por_vaca_por_animal)
+                    ],
                     'brincos': [c.register_number for c in vacas_do_lote],
                     'data': data_ordenha.strftime('%d/%m/%Y'),
                 })
