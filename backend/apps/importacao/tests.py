@@ -15,6 +15,8 @@ from apps.herd.cattle.models import Bull, Cow
 from apps.herd.quadrants.models import Quadrant
 from apps.importacao.excel_utils import CAMPOS_GENEALOGIA, parse_decimal, parse_inteiro
 from apps.importacao.bois import CAMPOS_BOI
+from apps.importacao.genealogia import SEXO_POR_CAMPO_GENEALOGIA
+from apps.importacao.models import GenealogicalAnimal
 from apps.importacao.vacas import CAMPOS_VACA
 from apps.movements.animal_movements.models import AnimalMovement
 from apps.movements.movement_types.models import MovementType
@@ -148,6 +150,178 @@ class ImportacaoTransacionalTests(TestCase):
         self.assertEqual(vaca.brinco_mae, 820002)
         self.assertEqual(vaca.brinco_bisavo_pai_avo_paterno, 720001)
 
+    def test_vaca_import_saves_all_genealogy_fields_from_template_headers(self):
+        cabecalhos_genealogia = [
+            meta["titulo"] for meta in CAMPOS_GENEALOGIA.values()
+        ]
+        brincos_genealogia = list(range(830001, 830001 + len(cabecalhos_genealogia)))
+        cabecalhos = [
+            CAMPOS_VACA["numero_do_brinco"]["titulo"],
+            CAMPOS_VACA["nome"]["titulo"],
+            CAMPOS_VACA["raca"]["titulo"],
+            *cabecalhos_genealogia,
+        ]
+        valores = [910004, "Vaca com árvore completa", "Holandesa", *brincos_genealogia]
+        preview = self.client.post(
+            "/importacao/vacas/?dry_run=true",
+            {"file": self.arquivo("vacas_arvore_completa.xlsx", cabecalhos, valores)},
+            format="multipart",
+        )
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.data["total_ancestrais_cadastrados"], len(brincos_genealogia))
+        self.assertFalse(GenealogicalAnimal.objects.exists())
+
+        response = self.client.post(
+            "/importacao/vacas/",
+            {
+                "file": self.arquivo(
+                    "vacas_arvore_completa.xlsx",
+                    cabecalhos,
+                    valores,
+                )
+            },
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["total_ancestrais_cadastrados"], len(brincos_genealogia))
+        vaca = Cow.objects.get(register_number=910004)
+        for campo, brinco in zip(CAMPOS_GENEALOGIA, brincos_genealogia):
+            self.assertEqual(getattr(vaca, campo), brinco)
+            self.assertEqual(
+                GenealogicalAnimal.objects.get(register_number=brinco).sex,
+                SEXO_POR_CAMPO_GENEALOGIA[campo],
+            )
+
+    def test_vaca_import_reuses_known_ancestors_and_rejects_sex_mismatch(self):
+        pai = Bull.objects.create(
+            name="Pai cadastrado",
+            breed=self.breed,
+            register_number=820001,
+        )
+        mae = Cow.objects.create(
+            name="Mãe cadastrada",
+            breed=self.breed,
+            register_number=820002,
+        )
+        headers = ["Número do Brinco", "Nome do Bovino", "Raça", "Brinco do Pai", "Brinco da Mãe"]
+        response = self.client.post(
+            "/importacao/vacas/",
+            {
+                "file": self.arquivo(
+                    "vacas_pais_existentes.xlsx",
+                    headers,
+                    [910005, "Filha", "Holandesa", pai.register_number, mae.register_number],
+                )
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(GenealogicalAnimal.objects.exists())
+
+        GenealogicalAnimal.objects.create(register_number=820003, sex="F")
+        parcial = self.client.post(
+            "/importacao/vacas/",
+            {
+                "file": self.arquivo(
+                    "vacas_sexo_incompativel.xlsx",
+                    headers,
+                    [910006, "Filha inválida", "Holandesa", 820003, None],
+                    [910007, "Filha válida", "Holandesa", None, None],
+                )
+            },
+            format="multipart",
+        )
+        self.assertEqual(parcial.status_code, 201)
+        self.assertEqual(parcial.data["total_importados"], 1)
+        self.assertEqual(parcial.data["total_falhas"], 1)
+        self.assertEqual(len(parcial.data["erros"]), 1)
+        self.assertFalse(Cow.objects.filter(register_number=910006).exists())
+        self.assertTrue(Cow.objects.filter(register_number=910007).exists())
+        self.assertEqual(GenealogicalAnimal.objects.count(), 1)
+
+    def test_vaca_reimport_updates_same_record_preserves_blank_fields_and_appends_weight(self):
+        vaca = Cow.objects.create(
+            name="Mimosa",
+            breed=self.breed,
+            register_number=910007,
+            status="inactive",
+            score=Decimal("3.25"),
+            reproductive_status=False,
+            brinco_pai=820007,
+            brinco_mae=820008,
+        )
+        WeightHistory.objects.create(
+            animal=vaca,
+            weight=Decimal("450.00"),
+            weighing_date=date(2026, 1, 1),
+        )
+        headers = [
+            CAMPOS_VACA["numero_do_brinco"]["titulo"],
+            CAMPOS_VACA["nome"]["titulo"],
+            CAMPOS_VACA["raca"]["titulo"],
+            CAMPOS_VACA["peso"]["titulo"],
+            CAMPOS_GENEALOGIA["brinco_avo_materna"]["titulo"],
+        ]
+        response = self.client.post(
+            "/importacao/vacas/",
+            {
+                "file": self.arquivo(
+                    "vaca_reimportada.xlsx",
+                    headers,
+                    [910007, "Mimosa", "Holandesa", 459, 810010],
+                )
+            },
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["total_cadastrados"], 0)
+        self.assertEqual(response.data["total_atualizados"], 1)
+        vaca.refresh_from_db()
+        self.assertEqual(vaca.pk, Cow.objects.get(register_number=910007).pk)
+        self.assertEqual(vaca.register_number, 910007)
+        self.assertEqual(vaca.brinco_pai, 820007)
+        self.assertEqual(vaca.brinco_mae, 820008)
+        self.assertEqual(vaca.brinco_avo_materna, 810010)
+        self.assertEqual(vaca.status, "inactive")
+        self.assertEqual(vaca.score, Decimal("3.25"))
+        self.assertFalse(vaca.reproductive_status)
+        self.assertEqual(WeightHistory.objects.filter(animal=vaca).count(), 2)
+        self.assertEqual(
+            WeightHistory.objects.filter(animal=vaca)
+            .order_by("-weighing_date", "-id")
+            .first()
+            .weight,
+            Decimal("459.00"),
+        )
+
+    def test_vaca_reimport_rejects_changes_to_existing_parents(self):
+        vaca = Cow.objects.create(
+            name="Mimosa",
+            breed=self.breed,
+            register_number=910008,
+            brinco_pai=820009,
+            brinco_mae=820010,
+        )
+        response = self.client.post(
+            "/importacao/vacas/?abortar_se_houver_erros=true",
+            {
+                "file": self.arquivo(
+                    "vaca_pais_inalteraveis.xlsx",
+                    ["Número do Brinco", "Nome do Bovino", "Raça", "Brinco da Mãe"],
+                    [910008, "Mimosa", "Holandesa", 820011],
+                )
+            },
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("não pode ser alterado", response.data["erros"][0]["erros"][0])
+        vaca.refresh_from_db()
+        self.assertEqual(vaca.brinco_mae, 820010)
+        self.assertFalse(WeightHistory.objects.filter(animal=vaca).exists())
+
     def test_bull_import_supports_optional_genealogy_and_preview(self):
         cabecalhos = [
             "Número do Brinco",
@@ -171,6 +345,7 @@ class ImportacaoTransacionalTests(TestCase):
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["total_importados"], 2)
         self.assertFalse(Bull.objects.exists())
+        self.assertFalse(GenealogicalAnimal.objects.exists())
 
         saved = self.client.post(
             "/importacao/bois/",
@@ -180,10 +355,14 @@ class ImportacaoTransacionalTests(TestCase):
 
         self.assertEqual(saved.status_code, 201)
         self.assertEqual(saved.data["total_importados"], 2)
+        self.assertEqual(saved.data["total_ancestrais_cadastrados"], 3)
         touro = Bull.objects.get(register_number=920001)
         self.assertEqual(touro.brinco_pai, 820001)
         self.assertEqual(touro.brinco_mae, 820002)
         self.assertEqual(touro.brinco_bisavo_pai_avo_paterno, 720001)
+        self.assertEqual(GenealogicalAnimal.objects.get(register_number=820001).sex, "M")
+        self.assertEqual(GenealogicalAnimal.objects.get(register_number=820002).sex, "F")
+        self.assertEqual(GenealogicalAnimal.objects.get(register_number=720001).sex, "M")
         touro_sem_genealogia = Bull.objects.get(register_number=920002)
         self.assertIsNone(touro_sem_genealogia.brinco_pai)
         self.assertIsNone(touro_sem_genealogia.brinco_bisavo_pai_avo_paterno)
