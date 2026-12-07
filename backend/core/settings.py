@@ -90,6 +90,7 @@ INSTALLED_APPS = [
     'apps.movements.animal_movements',
     'apps.health.animal_health',
     'apps.reproduction',
+    'apps.importacao.apps.ImportacaoConfig',
 ]
 
 MIDDLEWARE = [
