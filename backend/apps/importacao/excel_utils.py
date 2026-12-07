@@ -9,10 +9,12 @@ evitando os problemas de agrupamento em uma única célula típicos do CSV.
 import io
 import re
 import datetime
+import zipfile
 from decimal import Decimal, InvalidOperation
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.utils.exceptions import InvalidFileException
 
 
 # Estilos padrão para planilhas profissionais
@@ -31,6 +33,149 @@ CELL_BORDER = Border(
     top=THIN_BORDER_SIDE,
     bottom=THIN_BORDER_SIDE
 )
+
+CAMPOS_GENEALOGIA = {
+    'brinco_pai': {
+        'titulo': 'Brinco do Pai (opcional)',
+        'aliases': ['brinco_pai', 'pai', 'sire', 'brinco_do_pai'],
+        'obrigatorio': False,
+        'largura': 20,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1200,
+        'descricao': 'Brinco do pai (1ª geração, opcional).',
+    },
+    'brinco_mae': {
+        'titulo': 'Brinco da Mãe (opcional)',
+        'aliases': ['brinco_mae', 'mae', 'dam', 'brinco_da_mae'],
+        'obrigatorio': False,
+        'largura': 20,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1300,
+        'descricao': 'Brinco da mãe (1ª geração, opcional).',
+    },
+    'brinco_avo_paterno': {
+        'titulo': 'Brinco do Avô Paterno (pai do pai, opcional)',
+        'aliases': ['brinco_avo_paterno', 'avo_paterno', 'grand_sire', 'brinco_pai_do_pai'],
+        'obrigatorio': False,
+        'largura': 32,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1100,
+        'descricao': 'Pai do pai (2ª geração, opcional).',
+    },
+    'brinco_avo_paterna': {
+        'titulo': 'Brinco da Avó Paterna (mãe do pai, opcional)',
+        'aliases': ['brinco_avo_paterna', 'avo_paterna', 'brinco_mae_do_pai'],
+        'obrigatorio': False,
+        'largura': 32,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1101,
+        'descricao': 'Mãe do pai (2ª geração, opcional).',
+    },
+    'brinco_avo_materno': {
+        'titulo': 'Brinco do Avô Materno (pai da mãe, opcional)',
+        'aliases': ['brinco_avo_materno', 'avo_materno', 'brinco_pai_da_mae'],
+        'obrigatorio': False,
+        'largura': 32,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1150,
+        'descricao': 'Pai da mãe (2ª geração, opcional).',
+    },
+    'brinco_avo_materna': {
+        'titulo': 'Brinco da Avó Materna (mãe da mãe, opcional)',
+        'aliases': ['brinco_avo_materna', 'avo_materna', 'grand_dam', 'brinco_mae_da_mae'],
+        'obrigatorio': False,
+        'largura': 32,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1151,
+        'descricao': 'Mãe da mãe (2ª geração, opcional).',
+    },
+    'brinco_bisavo_pai_avo_paterno': {
+        'titulo': 'Brinco do Bisavô (pai do avô paterno, opcional)',
+        'aliases': ['brinco_bisavo_pai_avo_paterno'],
+        'obrigatorio': False,
+        'largura': 38,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1000,
+        'descricao': 'Pai do avô paterno (3ª geração, opcional).',
+    },
+    'brinco_bisavo_mae_avo_paterno': {
+        'titulo': 'Brinco da Bisavó (mãe do avô paterno, opcional)',
+        'aliases': ['brinco_bisavo_mae_avo_paterno'],
+        'obrigatorio': False,
+        'largura': 38,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1001,
+        'descricao': 'Mãe do avô paterno (3ª geração, opcional).',
+    },
+    'brinco_bisavo_pai_avo_paterna': {
+        'titulo': 'Brinco do Bisavô (pai da avó paterna, opcional)',
+        'aliases': ['brinco_bisavo_pai_avo_paterna'],
+        'obrigatorio': False,
+        'largura': 38,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1002,
+        'descricao': 'Pai da avó paterna (3ª geração, opcional).',
+    },
+    'brinco_bisavo_mae_avo_paterna': {
+        'titulo': 'Brinco da Bisavó (mãe da avó paterna, opcional)',
+        'aliases': ['brinco_bisavo_mae_avo_paterna'],
+        'obrigatorio': False,
+        'largura': 38,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1003,
+        'descricao': 'Mãe da avó paterna (3ª geração, opcional).',
+    },
+    'brinco_bisavo_pai_avo_materno': {
+        'titulo': 'Brinco do Bisavô (pai do avô materno, opcional)',
+        'aliases': ['brinco_bisavo_pai_avo_materno'],
+        'obrigatorio': False,
+        'largura': 38,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1050,
+        'descricao': 'Pai do avô materno (3ª geração, opcional).',
+    },
+    'brinco_bisavo_mae_avo_materno': {
+        'titulo': 'Brinco da Bisavó (mãe do avô materno, opcional)',
+        'aliases': ['brinco_bisavo_mae_avo_materno'],
+        'obrigatorio': False,
+        'largura': 38,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1051,
+        'descricao': 'Mãe do avô materno (3ª geração, opcional).',
+    },
+    'brinco_bisavo_pai_avo_materna': {
+        'titulo': 'Brinco do Bisavô (pai da avó materna, opcional)',
+        'aliases': ['brinco_bisavo_pai_avo_materna'],
+        'obrigatorio': False,
+        'largura': 38,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1052,
+        'descricao': 'Pai da avó materna (3ª geração, opcional).',
+    },
+    'brinco_bisavo_mae_avo_materna': {
+        'titulo': 'Brinco da Bisavó (mãe da avó materna, opcional)',
+        'aliases': ['brinco_bisavo_mae_avo_materna'],
+        'obrigatorio': False,
+        'largura': 38,
+        'alinhamento': CELL_ALIGN_CENTER,
+        'formato': 'inteiro',
+        'exemplo': 1053,
+        'descricao': 'Mãe da avó materna (3ª geração, opcional).',
+    },
+}
 
 
 def normalizar_cabecalho(texto):
@@ -160,7 +305,7 @@ def parse_horario(val):
     raise ValueError(f"Formato de horário inválido ('{val}'). Use o formato HH:MM (ex: 06:30).")
 
 
-def parse_decimal(val, positivo=True):
+def parse_decimal(val, positivo=True, max_value=None):
     """
     Converte valor para Decimal aceitando ponto, vírgula e sufixos como 'L' ou 'kg'.
     """
@@ -174,29 +319,45 @@ def parse_decimal(val, positivo=True):
         s = str(val).strip()
         # Remove sufixos não numéricos exceto separadores
         s = re.sub(r'[^\d,\.-]', '', s)
-        s = s.replace(',', '.')
+        if ',' in s and '.' in s:
+            if s.rfind(',') > s.rfind('.'):
+                s = s.replace('.', '').replace(',', '.')
+            else:
+                s = s.replace(',', '')
+        else:
+            s = s.replace(',', '.')
         try:
             d = Decimal(s)
         except InvalidOperation:
             raise ValueError(f"Valor numérico inválido: '{val}'")
-    
+
+    if not d.is_finite():
+        raise ValueError(f"O valor numérico deve ser finito: '{val}'")
     if positivo and d < 0:
         raise ValueError(f"O valor não pode ser negativo: {d}")
+    if max_value is not None and d > Decimal(str(max_value)):
+        raise ValueError(f"O valor excede o limite máximo permitido: {max_value}")
     return d
 
 
 def parse_inteiro(val, positivo=True):
     """
-    Converte valor para inteiro garantindo validação.
+    Converte valor para inteiro sem truncar casas decimais.
     """
     if val is None or val == "":
         return None
-    try:
-        # Se for float equivalente a int (ex: 1090.0 lido do Excel)
-        i = int(float(str(val).strip()))
-    except (ValueError, TypeError):
+    if isinstance(val, bool):
         raise ValueError(f"Valor inteiro inválido: '{val}'")
-    
+    try:
+        numero = Decimal(str(val).strip())
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValueError(f"Valor inteiro inválido: '{val}'")
+    if not numero.is_finite() or numero != numero.to_integral_value():
+        raise ValueError(f"Valor inteiro inválido: '{val}'. Não informe casas decimais.")
+    if numero < -2147483648 or numero > 2147483647:
+        raise ValueError("O valor inteiro excede o limite aceito pelo sistema.")
+
+    i = int(numero)
     if positivo and i <= 0:
         raise ValueError(f"O valor deve ser um número inteiro positivo: {i}")
     return i
@@ -210,12 +371,12 @@ def parse_booleano(val, default=True):
         return default
     if isinstance(val, bool):
         return val
-    s = str(val).strip().lower()
-    if s in ('sim', 's', 'true', '1', 'ativo', 'apta', 'sim/apta', 'yes', 'y'):
+    s = normalizar_cabecalho(val)
+    if s in ('sim', 's', 'true', '1', 'ativo', 'apta', 'sim_apta', 'yes', 'y'):
         return True
-    if s in ('nao', 'não', 'n', 'false', '0', 'inativo', 'inapta', 'no'):
+    if s in ('nao', 'n', 'false', '0', 'inativo', 'inapta', 'no'):
         return False
-    return default
+    raise ValueError(f"Valor booleano inválido: '{val}'. Informe Sim ou Não.")
 
 
 def carregar_planilha_xlsx(arquivo):
@@ -235,38 +396,43 @@ def carregar_planilha_xlsx(arquivo):
                 texto = conteudo.decode('latin-1')
         else:
             texto = str(conteudo)
-        
-        linhas_texto = [l for l in texto.splitlines() if l.strip()]
-        if not linhas_texto:
+        if not texto.strip():
             raise ValueError("O arquivo CSV está completamente vazio.")
-        
-        primeira = linhas_texto[0]
-        delim = ';' if primeira.count(';') > primeira.count(',') else ','
-        reader = csv.reader(linhas_texto, delimiter=delim)
-        rows = list(reader)
+        try:
+            dialeto = csv.Sniffer().sniff(texto[:8192], delimiters=',;\t')
+            delimitador = dialeto.delimiter
+        except csv.Error:
+            primeira = texto.splitlines()[0]
+            delimitador = ';' if primeira.count(';') > primeira.count(',') else ','
+        rows = iter(csv.reader(io.StringIO(texto), delimiter=delimitador))
+        wb = None
     else:
         try:
-            wb = openpyxl.load_workbook(arquivo, data_only=True)
-        except Exception as e:
+            wb = openpyxl.load_workbook(arquivo, data_only=True, read_only=True)
+        except (InvalidFileException, OSError, ValueError, zipfile.BadZipFile) as e:
             raise ValueError(f"Não foi possível abrir o arquivo Excel (.xlsx): {str(e)}")
-        
+
         ws = wb.active
-        rows = list(ws.iter_rows(values_only=True))
-    if not rows:
-        raise ValueError("A planilha está completamente vazia.")
-    
-    # Primeira linha: cabeçalhos
-    cabecalhos = [str(c).strip() if c is not None else "" for c in rows[0]]
-    if not any(cabecalhos):
-        raise ValueError("A primeira linha da planilha não contém nenhum cabeçalho válido.")
-    
-    linhas_dados = []
-    for num_linha, linha in enumerate(rows[1:], start=2):
-        # Ignora linhas totalmente vazias
-        if not any(c is not None and str(c).strip() != "" for c in linha):
-            continue
-        linhas_dados.append((num_linha, linha))
-        
+        rows = iter(ws.iter_rows(values_only=True))
+
+    try:
+        primeira_linha = next(rows, None)
+        if primeira_linha is None:
+            raise ValueError("A planilha está completamente vazia.")
+
+        cabecalhos = [str(c).strip() if c is not None else "" for c in primeira_linha]
+        if not any(cabecalhos):
+            raise ValueError("A primeira linha da planilha não contém nenhum cabeçalho válido.")
+
+        linhas_dados = []
+        for num_linha, linha in enumerate(rows, start=2):
+            if not any(c is not None and str(c).strip() != "" for c in linha):
+                continue
+            linhas_dados.append((num_linha, linha))
+    finally:
+        if wb is not None:
+            wb.close()
+
     return cabecalhos, linhas_dados
 
 
@@ -329,3 +495,36 @@ def criar_workbook_formatado(titulo_aba, colunas, dados_linhas, cor_cabecalho=HE
     wb.save(buffer)
     buffer.seek(0)
     return buffer
+
+
+def criar_workbook_importacao(titulo_aba, campos, dados_linhas=None, cor_cabecalho=HEADER_FILL_PRIMARY):
+    """Cria uma planilha de importação usando as definições dos campos."""
+    colunas = [
+        {
+            'titulo': meta['titulo'],
+            'largura': meta.get('largura'),
+            'alinhamento': meta.get('alinhamento', CELL_ALIGN_CENTER),
+            'formato': meta.get('formato'),
+        }
+        for meta in campos.values()
+    ]
+    linhas = [
+        [linha.get(chave) for chave in campos]
+        for linha in (dados_linhas or [])
+    ]
+    return criar_workbook_formatado(titulo_aba, colunas, linhas, cor_cabecalho)
+
+
+def parse_genealogia(dados_linha):
+    """Valida números de brinco genealógicos opcionais presentes na linha."""
+    valores = {}
+    erros = []
+    for chave, meta in CAMPOS_GENEALOGIA.items():
+        bruto = dados_linha.get(chave)
+        if bruto is None or str(bruto).strip() == '':
+            continue
+        try:
+            valores[chave] = parse_inteiro(bruto, positivo=True)
+        except ValueError as erro:
+            erros.append(f"{meta['titulo']}: {erro}")
+    return valores, erros
