@@ -10,11 +10,6 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.AddField(
-            model_name='vaccination',
-            name='next_vaccination_date',
-            field=models.DateField(blank=True, help_text='Data da próxima dose recomendada', null=True),
-        ),
         migrations.AlterField(
             model_name='vaccination',
             name='periodicity',
