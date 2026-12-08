@@ -233,10 +233,32 @@
 
         <footer class="card__foot row--between export-footer">
           <span class="text-muted">A exportação contém {{ selectedFields.length }} campo(s).</span>
-          <button type="button" class="btn btn--primary" :disabled="loading || exporting || selectedFields.length === 0" @click="exportCsv">
-            <AppIcon name="download" :size="15" />
-            {{ exporting ? 'Gerando CSV...' : 'Baixar CSV' }}
-          </button>
+          <div class="row">
+            <button
+              v-if="selectedType === 'animais' || selectedType === 'ordenha'"
+              type="button"
+              class="btn"
+              :disabled="loading || exporting || exportingXlsx"
+              @click="exportXlsx(selectedType === 'animais' ? 'vacas' : 'ordenhas')"
+            >
+              <AppIcon name="download" :size="15" />
+              {{ exportingXlsx ? 'Gerando Excel...' : 'Baixar Excel (.xlsx)' }}
+            </button>
+            <button
+              v-if="selectedType === 'animais'"
+              type="button"
+              class="btn"
+              :disabled="loading || exporting || exportingXlsx"
+              @click="exportXlsx('bois')"
+            >
+              <AppIcon name="download" :size="15" />
+              Exportar Bois (.xlsx)
+            </button>
+            <button type="button" class="btn btn--primary" :disabled="loading || exporting || selectedFields.length === 0" @click="exportCsv">
+              <AppIcon name="download" :size="15" />
+              {{ exporting ? 'Gerando CSV...' : 'Baixar CSV' }}
+            </button>
+          </div>
         </footer>
       </section>
 
@@ -259,7 +281,8 @@
             <div class="field">
               <label class="field__label" for="tipo-importacao">O que deseja importar?</label>
               <select id="tipo-importacao" v-model="importType" class="select" :disabled="importing">
-                <option value="vacas">Animais (vacas)</option>
+                <option value="vacas">Vacas / Bovinos (com genealogia opcional)</option>
+                <option value="bois">Bois / Touros (com genealogia opcional)</option>
                 <option value="ordenhas">Ordenhas (produção de leite)</option>
               </select>
             </div>
@@ -347,6 +370,7 @@ const quadrants = ref([]);
 const quadrantId = ref('all');
 const loading = ref(true);
 const exporting = ref(false);
+const exportingXlsx = ref(false);
 const error = ref('');
 const fieldSearch = ref('');
 const selectedFields = ref([]);
@@ -726,11 +750,40 @@ function onSelectImportFile(event) {
   importSuccess.value = '';
 }
 
+function endpointImportacao(tipo) {
+  if (tipo === 'bois') return 'api/importacao/bois/';
+  if (tipo === 'ordenhas') return 'api/importacao/ordenhas/';
+  return 'api/importacao/vacas/';
+}
+
+async function exportXlsx(tipo) {
+  if (exportingXlsx.value) return;
+  exportingXlsx.value = true;
+  error.value = '';
+  try {
+    const response = await api.get(`${endpointImportacao(tipo)}?exportar=true`, { responseType: 'blob' });
+    const url = URL.createObjectURL(response.data);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `exportacao_${tipo}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast.sucesso(`Planilha Excel (${tipo}) exportada com sucesso.`);
+  } catch (err) {
+    console.error('Erro ao exportar XLSX:', err);
+    error.value = apiErrorMessage(err, 'Não foi possível gerar a planilha Excel (.xlsx).');
+  } finally {
+    exportingXlsx.value = false;
+  }
+}
+
 async function downloadTemplate() {
   downloadingTemplate.value = true;
   importError.value = '';
   try {
-    const endpoint = importType.value === 'vacas' ? 'api/importacao/vacas/' : 'api/importacao/ordenhas/';
+    const endpoint = endpointImportacao(importType.value);
     const response = await api.get(endpoint, { responseType: 'blob' });
     const url = URL.createObjectURL(response.data);
     const link = document.createElement('a');
@@ -740,6 +793,7 @@ async function downloadTemplate() {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+    toast.sucesso('Planilha modelo baixada com sucesso.');
   } catch (err) {
     console.error('Erro ao baixar modelo:', err);
     importError.value = apiErrorMessage(err, 'Não foi possível baixar a planilha modelo.');
@@ -756,12 +810,13 @@ async function submitImport() {
   try {
     const formData = new FormData();
     formData.append('arquivo', importFile.value);
-    const endpoint = importType.value === 'vacas' ? 'api/importacao/vacas/' : 'api/importacao/ordenhas/';
+    const endpoint = endpointImportacao(importType.value);
     const response = await api.post(endpoint, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
     const data = response.data || {};
     importSuccess.value = data.mensagem || data.detail || 'Planilha importada com sucesso.';
+    toast.sucesso(importSuccess.value);
     importFile.value = null;
     importFileName.value = '';
     if (importFileInput.value) importFileInput.value.value = '';

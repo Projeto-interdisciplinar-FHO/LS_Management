@@ -280,11 +280,11 @@
                           'genealogy__node--current': node.animal && String(node.animal.id) === selectedAnimalId,
                         }"
                         :title="node.missingReason || undefined"
-                        :disabled="!node.animal || node.animal.placeholder || node.kind !== 'cow' || String(node.animal.id) === selectedAnimalId"
+                        :disabled="!node.animal || !node.animal.id || node.kind !== 'cow' || String(node.animal.id) === selectedAnimalId"
                         :aria-label="node.cycle
                           ? `${node.relationship}: ciclo de parentesco detectado para ${node.animal.name || 'animal sem nome'}, brinco ${node.animal.register_number}.`
                           : node.animal
-                          ? `${node.relationship}: ${node.animal.name || 'Sem nome'}, brinco ${node.animal.register_number}.${node.animal.placeholder ? ' Registro genealógico sem ficha operacional.' : node.kind === 'cow' ? ' Consultar esta vaca.' : ' Ascendência do touro indisponível.'}`
+                          ? `${node.relationship}: ${node.animal.name || 'Sem nome'}, brinco ${node.animal.register_number}.${node.kind === 'cow' ? ' Consultar esta vaca.' : ' Ascendência do touro indisponível.'}`
                           : `${node.relationship}: ${node.missingReason}`"
                         @click="selectedAnimalId = String(node.animal.id)"
                       >
@@ -328,7 +328,7 @@
             <span>
               {{ ascendentesAusentes
                 ? `Ascendência incompleta: ${ascendentesAusentes} vínculo(s) não informado(s) ou indisponível(is). A ausência de dados não confirma que um cruzamento seja seguro.`
-                : 'A árvore combina os brincos genealógicos importados com vínculos de nascimento e inseminação.' }}
+                : 'A árvore é baseada nos vínculos de nascimento e inseminação disponíveis na API.' }}
             </span>
           </p>
         </div>
@@ -357,7 +357,7 @@ const tituloPagina = computed(() =>
 );
 const descricaoPagina = computed(() =>
   activeTab.value === 'genealogy'
-    ? 'Ascendência registrada até o bisavô, com vínculos de nascimento e brincos genealógicos.'
+    ? 'Ascendência registrada até o bisavô, a partir do cadastro de nascimento.'
     : 'Registre nascimentos e consulte a ascendência direta disponível na API.'
 );
 
@@ -428,7 +428,7 @@ function relationshipName(path) {
   return `${greatGrandparent} — ${relation}`;
 }
 
-const genealogyFieldByPath = {
+const CAMPO_BRINCO_POR_CAMINHO = {
   F: 'brinco_pai',
   M: 'brinco_mae',
   FF: 'brinco_avo_paterno',
@@ -445,52 +445,37 @@ const genealogyFieldByPath = {
   MMM: 'brinco_bisavo_mae_avo_materna',
 };
 
-function positiveTag(value) {
-  const tag = Number(value);
-  return Number.isInteger(tag) && tag > 0 ? tag : null;
+function buscarPorBrinco(brinco, kind) {
+  if (brinco === null || brinco === undefined || brinco === '') return null;
+  const alvo = String(brinco);
+  const listaPreferida = kind === 'bull' ? bulls.value : animals.value;
+  const listaSecundaria = kind === 'bull' ? animals.value : bulls.value;
+  const encontrado = listaPreferida.find((a) => String(a.register_number) === alvo)
+    || listaSecundaria.find((a) => String(a.register_number) === alvo);
+  if (encontrado) return encontrado;
+  return { id: null, name: `Ancestral #${alvo}`, register_number: alvo, external: true };
 }
 
-function genealogyTagsFromAnimal(animal) {
-  return Object.fromEntries(
-    Object.entries(genealogyFieldByPath)
-      .map(([path, field]) => [path, positiveTag(animal?.[field])])
-      .filter(([, tag]) => tag !== null)
-  );
-}
+function findAncestor(animal, kind, relationship, path, generation, parentError = '', ancestorIds = [], rootAnimal = null) {
+  const raiz = rootAnimal || animal;
+  let resolvido = animal;
+  if (!resolvido && path && raiz) {
+    const campo = CAMPO_BRINCO_POR_CAMINHO[path];
+    if (campo && raiz[campo]) {
+      resolvido = buscarPorBrinco(raiz[campo], kind);
+    }
+  }
 
-function findAncestorByTag(tag, kind) {
-  const registerNumber = positiveTag(tag);
-  if (registerNumber === null) return null;
-  const records = kind === 'cow' ? animals.value : bulls.value;
-  return records.find((item) => Number(item.register_number) === registerNumber) || {
-    id: null,
-    name: 'Registro genealógico',
-    register_number: registerNumber,
-    placeholder: true,
-  };
-}
-
-function findAncestor(
-  animal,
-  kind,
-  relationship,
-  path,
-  generation,
-  parentError = '',
-  ancestorIds = [],
-  genealogyTags = {},
-) {
-  const animalIdentity = animal?.id ?? animal?.register_number;
-  const animalKey = animal ? `${kind}:${animalIdentity}` : null;
+  const animalKey = resolvido && resolvido.id ? `${kind}:${resolvido.id}` : null;
   const cycle = animalKey ? ancestorIds.includes(animalKey) : false;
   const node = {
     key: path || 'root',
-    animal,
+    animal: resolvido,
     kind,
     relationship,
     generation,
     columnSpan: 8 / (2 ** generation),
-    missingReason: cycle ? 'Ciclo de parentesco detectado' : animal ? '' : parentError,
+    missingReason: cycle ? 'Ciclo de parentesco detectado' : resolvido ? '' : parentError,
     cycle,
     children: [],
   };
@@ -499,24 +484,23 @@ function findAncestor(
   if (cycle) {
     const reason = 'Ascendência não expandida por vínculo circular';
     node.children = [
-      findAncestor(null, 'bull', relationshipName(`${path}F`), `${path}F`, generation + 1, reason, ancestorIds),
-      findAncestor(null, 'cow', relationshipName(`${path}M`), `${path}M`, generation + 1, reason, ancestorIds),
+      findAncestor(null, 'bull', relationshipName(`${path}F`), `${path}F`, generation + 1, reason, ancestorIds, raiz),
+      findAncestor(null, 'cow', relationshipName(`${path}M`), `${path}M`, generation + 1, reason, ancestorIds, raiz),
     ];
     return node;
   }
 
-  const nextAncestorIds = animalKey ? [...ancestorIds, animalKey] : ancestorIds;
-  let fatherFromBirth = null;
-  let motherFromBirth = null;
+  const nextAncestorIds = animalKey ? [...ancestorIds, animalKey] : [...ancestorIds];
+
+  let father = null;
+  let mother = null;
   let missingReason = parentError || 'Ascendência não disponível';
 
-  if (animal && kind === 'cow' && !animal.placeholder) {
-    const birthId = idRelacao(animal.birth);
+  if (resolvido && !resolvido.external && kind === 'cow') {
+    const birthId = idRelacao(resolvido.birth);
     const birth = births.value.find((item) => String(item.id) === String(birthId));
     const inseminationId = idRelacao(birth?.insemination);
-    const insemination = inseminations.value.find(
-      (item) => String(item.id) === String(inseminationId)
-    );
+    const insemination = inseminations.value.find((item) => String(item.id) === String(inseminationId));
     missingReason = !birth
       ? 'Vínculo de nascimento ausente'
       : !insemination && !birth.mother && !birth.father
@@ -524,60 +508,27 @@ function findAncestor(
         : 'Ascendente não encontrado';
     const fatherId = idRelacao(birth?.father) ?? idRelacao(insemination?.father);
     const motherId = idRelacao(birth?.mother) ?? idRelacao(insemination?.mother);
-    fatherFromBirth = bulls.value.find(
-      (item) => String(item.id) === String(fatherId)
-    ) || null;
-    motherFromBirth = animals.value.find(
-      (item) => String(item.id) === String(motherId)
-    ) || null;
+    father = bulls.value.find((item) => String(item.id) === String(fatherId)) || null;
+    mother = animals.value.find((item) => String(item.id) === String(motherId)) || null;
   }
 
-  const fatherTagPath = `${path}F`;
-  const motherTagPath = `${path}M`;
-  const fatherTag = positiveTag(genealogyTags[fatherTagPath])
-    ?? positiveTag(animal?.brinco_pai);
-  const motherTag = positiveTag(genealogyTags[motherTagPath])
-    ?? positiveTag(animal?.brinco_mae);
-  const father = findAncestorByTag(fatherTag, 'bull') || fatherFromBirth;
-  const mother = findAncestorByTag(motherTag, 'cow') || motherFromBirth;
+  if (!father && resolvido?.brinco_pai) {
+    father = buscarPorBrinco(resolvido.brinco_pai, 'bull');
+  }
+  if (!mother && resolvido?.brinco_mae) {
+    mother = buscarPorBrinco(resolvido.brinco_mae, 'cow');
+  }
 
   node.children = [
-    findAncestor(
-      father,
-      'bull',
-      relationshipName(fatherTagPath),
-      fatherTagPath,
-      generation + 1,
-      father ? '' : missingReason,
-      nextAncestorIds,
-      genealogyTags,
-    ),
-    findAncestor(
-      mother,
-      'cow',
-      relationshipName(motherTagPath),
-      motherTagPath,
-      generation + 1,
-      mother ? '' : missingReason,
-      nextAncestorIds,
-      genealogyTags,
-    ),
+    findAncestor(father, 'bull', relationshipName(`${path}F`), `${path}F`, generation + 1, missingReason, nextAncestorIds, raiz),
+    findAncestor(mother, 'cow', relationshipName(`${path}M`), `${path}M`, generation + 1, missingReason, nextAncestorIds, raiz),
   ];
   return node;
 }
 
 const treeRows = computed(() => {
   if (!selectedAnimal.value) return [];
-  const root = findAncestor(
-    selectedAnimal.value,
-    'cow',
-    'Animal',
-    '',
-    0,
-    '',
-    [],
-    genealogyTagsFromAnimal(selectedAnimal.value),
-  );
+  const root = findAncestor(selectedAnimal.value, 'cow', 'Animal', '', 0);
   const labels = ['Animal', 'Pais', 'Avós', 'Bisavós'];
   const rows = [];
   let generationNodes = [root];

@@ -23,13 +23,6 @@ from .excel_utils import (
     parse_genealogia,
     parse_inteiro,
 )
-from .genealogia import (
-    SEXO_POR_CAMPO_GENEALOGIA,
-    cadastrar_ancestrais_genealogicos,
-    carregar_sexos_genealogicos,
-    coletar_brincos,
-    validar_genealogia_linha,
-)
 
 
 CAMPOS_BOI = {
@@ -110,10 +103,7 @@ class ImportacaoBoisView(APIView):
             return Response({
                 'modulo': 'Importação de Bois',
                 'formato_arquivo': 'xlsx',
-                'descricao': (
-                    'Importação de bois com genealogia opcional até a 3ª geração. '
-                    'Parentes ausentes são cadastrados com brinco e sexo.'
-                ),
+                'descricao': 'Importação de bois com genealogia opcional até a 3ª geração.',
                 'campos': {
                     chave: {
                         'titulo_coluna': meta['titulo'],
@@ -182,23 +172,6 @@ class ImportacaoBoisView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        brincos_da_planilha = coletar_brincos(
-            linhas_dados,
-            indice_para_campo,
-            {"numero_do_brinco"},
-        )
-        brincos_genealogicos = coletar_brincos(
-            linhas_dados,
-            indice_para_campo,
-            set(SEXO_POR_CAMPO_GENEALOGIA),
-        )
-        sexos_conhecidos = carregar_sexos_genealogicos(
-            brincos_da_planilha | brincos_genealogicos
-        )
-        for brinco in brincos_da_planilha:
-            sexos_conhecidos.setdefault(brinco, set()).add("M")
-        sexos_ancestrais_importados = {}
-
         brincos_existentes = set(Bull.objects.values_list('register_number', flat=True))
         brincos_na_planilha = {}
         racas = list(Breed.objects.all())
@@ -215,15 +188,8 @@ class ImportacaoBoisView(APIView):
                 for indice, chave in indice_para_campo.items()
             }
             erros_da_linha = []
-            candidatos_genealogia_linha = {}
             genealogia, erros_genealogia = parse_genealogia(dados_linha)
             erros_da_linha.extend(erros_genealogia)
-            erros_sexo_genealogia, candidatos_genealogia_linha = validar_genealogia_linha(
-                genealogia,
-                sexos_conhecidos,
-                sexos_ancestrais_importados,
-            )
-            erros_da_linha.extend(erros_sexo_genealogia)
 
             brinco_bruto = dados_linha.get('numero_do_brinco')
             brinco_numero = None
@@ -287,7 +253,6 @@ class ImportacaoBoisView(APIView):
                 })
                 continue
 
-            sexos_ancestrais_importados.update(candidatos_genealogia_linha)
             boi = Bull(
                 name=nome,
                 breed=raca_obj,
@@ -318,45 +283,11 @@ class ImportacaoBoisView(APIView):
             )
 
         total_salvos = 0
-        total_ancestrais_cadastrados = 0
-        genealogias_importadas = [
-            {
-                campo: getattr(boi, campo)
-                for campo in SEXO_POR_CAMPO_GENEALOGIA
-            }
-            for boi in bois_para_criar
-        ]
-        animais_importados = [
-            (boi.register_number, "M")
-            for boi in bois_para_criar
-        ]
-        if dry_run:
-            try:
-                total_ancestrais_cadastrados = cadastrar_ancestrais_genealogicos(
-                    genealogias_importadas,
-                    animais_importados,
-                    dry_run=True,
-                )
-            except ValueError as erro:
-                return Response(
-                    {"sucesso": False, "mensagem": str(erro), "total_importados": 0},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
         if not dry_run and bois_para_criar:
             try:
                 with transaction.atomic():
-                    total_ancestrais_cadastrados = cadastrar_ancestrais_genealogicos(
-                        genealogias_importadas,
-                        animais_importados,
-                    )
                     Bull.objects.bulk_create(bois_para_criar, batch_size=500)
                 total_salvos = len(bois_para_criar)
-            except ValueError as erro:
-                return Response(
-                    {"sucesso": False, "mensagem": str(erro), "total_importados": 0},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
             except IntegrityError:
                 return Response(
                     {
@@ -384,7 +315,6 @@ class ImportacaoBoisView(APIView):
                 'mensagem': mensagem,
                 'total_linhas_processadas': len(linhas_dados),
                 'total_importados': total_salvos,
-                'total_ancestrais_cadastrados': total_ancestrais_cadastrados,
                 'total_falhas': len(relatorio_erros),
                 'erros': relatorio_erros,
                 'exemplos_importados': relatorio_sucessos[:10],

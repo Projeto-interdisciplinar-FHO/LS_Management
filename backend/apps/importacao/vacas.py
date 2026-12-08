@@ -42,13 +42,6 @@ from .excel_utils import (
     parse_genealogia,
     parse_inteiro,
 )
-from .genealogia import (
-    SEXO_POR_CAMPO_GENEALOGIA,
-    cadastrar_ancestrais_genealogicos,
-    carregar_sexos_genealogicos,
-    coletar_brincos,
-    validar_genealogia_linha,
-)
 
 
 CAMPOS_VACA = {
@@ -221,10 +214,7 @@ class ImportacaoVacasView(APIView):
             return Response({
                 'modulo': 'Importação de Cadastro de Vacas',
                 'formato_arquivo': 'xlsx',
-                'descricao': (
-                    'Importação de bovinos em Excel. Parentes ausentes são cadastrados '
-                    'na genealogia com brinco e sexo.'
-                ),
+                'descricao': 'Importação de bovinos com colunas estruturadas em Excel.',
                 'racas_cadastradas': racas_disponiveis,
                 'estabulos_cadastrados': estabulos_disponiveis,
                 'campos': {
@@ -290,44 +280,7 @@ class ImportacaoVacasView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        indice_brinco = next(
-            indice
-            for indice, chave in indice_para_campo.items()
-            if chave == 'numero_do_brinco'
-        )
-        brincos_da_planilha = set()
-        for _, linha in linhas_dados:
-            valor_brinco = linha[indice_brinco] if indice_brinco < len(linha) else None
-            if valor_brinco is None or str(valor_brinco).strip() == "":
-                continue
-            try:
-                brincos_da_planilha.add(parse_inteiro(valor_brinco, positivo=True))
-            except ValueError:
-                continue
-
-        vacas_existentes = {
-            vaca.register_number: vaca
-            for vaca in Cow.objects.filter(
-                register_number__in=brincos_da_planilha
-            ).select_related('birth')
-        }
-        brincos_genealogicos = coletar_brincos(
-            linhas_dados,
-            indice_para_campo,
-            set(SEXO_POR_CAMPO_GENEALOGIA),
-        )
-        for vaca in vacas_existentes.values():
-            brincos_genealogicos.update(
-                getattr(vaca, campo)
-                for campo in SEXO_POR_CAMPO_GENEALOGIA
-                if getattr(vaca, campo) is not None
-            )
-        sexos_conhecidos = carregar_sexos_genealogicos(
-            brincos_genealogicos | brincos_da_planilha
-        )
-        for brinco in brincos_da_planilha:
-            sexos_conhecidos.setdefault(brinco, set()).add("F")
-        sexos_ancestrais_importados = {}
+        brincos_existentes = set(Cow.objects.values_list('register_number', flat=True))
         brincos_na_planilha = {}
 
         racas = list(Breed.objects.all())
@@ -342,7 +295,6 @@ class ImportacaoVacasView(APIView):
         parto_ocorrencia = BirthOccurrence.objects.filter(description__icontains='normal').first()
 
         vacas_para_criar = []
-        vacas_para_atualizar = []
         relatorio_sucessos = []
         relatorio_erros = []
 
@@ -354,21 +306,20 @@ class ImportacaoVacasView(APIView):
                 dados_linha[chave] = linha[idx] if idx < len(linha) else None
 
             erros_da_linha = []
-            candidatos_genealogia_linha = {}
             genealogia, erros_genealogia = parse_genealogia(dados_linha)
             erros_da_linha.extend(erros_genealogia)
 
             # 1. Validação do Número do Brinco
             brinco_bruto = dados_linha.get('numero_do_brinco')
             brinco_num = None
-            vaca_existente = None
             if brinco_bruto is None or str(brinco_bruto).strip() == "":
                 erros_da_linha.append("Número do brinco é obrigatório.")
             else:
                 try:
                     brinco_num = parse_inteiro(brinco_bruto, positivo=True)
-                    vaca_existente = vacas_existentes.get(brinco_num)
-                    if brinco_num in brincos_na_planilha:
+                    if brinco_num in brincos_existentes:
+                        erros_da_linha.append(f"O brinco {brinco_num} já está cadastrado no sistema.")
+                    elif brinco_num in brincos_na_planilha:
                         erros_da_linha.append(
                             f"Brinco {brinco_num} repetido nesta planilha (linha anterior: {brincos_na_planilha[brinco_num]})."
                         )
@@ -376,36 +327,6 @@ class ImportacaoVacasView(APIView):
                         brincos_na_planilha[brinco_num] = num_linha
                 except ValueError as e:
                     erros_da_linha.append(str(e))
-
-            if vaca_existente:
-                for campo, rotulo in (
-                    ('brinco_pai', 'pai'),
-                    ('brinco_mae', 'mãe'),
-                ):
-                    brinco_informado = genealogia.get(campo)
-                    brinco_atual = getattr(vaca_existente, campo)
-                    if (
-                        brinco_atual is not None
-                        and brinco_informado is not None
-                        and brinco_informado != brinco_atual
-                    ):
-                        erros_da_linha.append(
-                            f"O brinco da {rotulo} não pode ser alterado "
-                            f"(cadastrado: {brinco_atual}; informado: {brinco_informado})."
-                        )
-            genealogia_para_validar = dict(genealogia)
-            if vaca_existente:
-                for campo in SEXO_POR_CAMPO_GENEALOGIA:
-                    genealogia_para_validar.setdefault(
-                        campo,
-                        getattr(vaca_existente, campo),
-                    )
-            erros_sexo_genealogia, candidatos_genealogia_linha = validar_genealogia_linha(
-                genealogia_para_validar,
-                sexos_conhecidos,
-                sexos_ancestrais_importados,
-            )
-            erros_da_linha.extend(erros_sexo_genealogia)
 
             # 2. Validação do Nome do Animal
             nome_bruto = dados_linha.get('nome')
@@ -472,7 +393,7 @@ class ImportacaoVacasView(APIView):
             # 6. Situação / Status (Opcional, default: active)
             situacao_bruta = dados_linha.get('situacao')
             if situacao_bruta in (None, ""):
-                status_vaca = None
+                status_vaca = 'active'
             else:
                 sit_norm = normalizar_cabecalho(situacao_bruta)
                 status_vaca = MAPA_STATUS.get(sit_norm)
@@ -485,7 +406,7 @@ class ImportacaoVacasView(APIView):
             # 7. Escore ECC (Opcional, default: 0.0)
             escore_bruto = dados_linha.get('escore')
             if escore_bruto in (None, ""):
-                escore = None
+                escore = Decimal('0.00')
             else:
                 try:
                     escore = parse_decimal(
@@ -499,14 +420,11 @@ class ImportacaoVacasView(APIView):
 
             # 8. Status Reprodutivo (Opcional, default: True)
             reprodutivo_bruto = dados_linha.get('status_reprodutivo')
-            if reprodutivo_bruto in (None, ""):
-                status_reprodutivo = None
-            else:
-                try:
-                    status_reprodutivo = parse_booleano(reprodutivo_bruto)
-                except ValueError as e:
-                    erros_da_linha.append(f"Apta Reprodução: {str(e)}")
-                    status_reprodutivo = None
+            try:
+                status_reprodutivo = parse_booleano(reprodutivo_bruto, default=True)
+            except ValueError as e:
+                erros_da_linha.append(f"Apta Reprodução: {str(e)}")
+                status_reprodutivo = True
 
             # 9. Estábulo Inicial (Opcional)
             estabulo_bruto = dados_linha.get('estabulo')
@@ -553,37 +471,16 @@ class ImportacaoVacasView(APIView):
                     'erros': erros_da_linha
                 })
             else:
-                sexos_ancestrais_importados.update(candidatos_genealogia_linha)
-                if vaca_existente:
-                    vaca_obj = vaca_existente
-                    vaca_obj.name = nome
-                    vaca_obj.breed = raca_obj
-                    if status_vaca is not None:
-                        vaca_obj.status = status_vaca
-                    if escore is not None:
-                        vaca_obj.score = escore
-                    if status_reprodutivo is not None:
-                        vaca_obj.reproductive_status = status_reprodutivo
-                    for campo, valor in genealogia.items():
-                        setattr(vaca_obj, campo, valor)
-                    vacas_para_atualizar.append(
-                        (vaca_obj, data_nasc, peso, estabulo_obj, data_mov, motivo_mov)
-                    )
-                else:
-                    vaca_obj = Cow(
-                        name=nome,
-                        breed=raca_obj,
-                        register_number=brinco_num,
-                        status=status_vaca or 'active',
-                        score=escore if escore is not None else Decimal('0.00'),
-                        reproductive_status=(
-                            status_reprodutivo if status_reprodutivo is not None else True
-                        ),
-                        **genealogia
-                    )
-                    vacas_para_criar.append(
-                        (vaca_obj, data_nasc, peso, estabulo_obj, data_mov, motivo_mov)
-                    )
+                vaca_obj = Cow(
+                    name=nome,
+                    breed=raca_obj,
+                    register_number=brinco_num,
+                    status=status_vaca,
+                    score=escore,
+                    reproductive_status=status_reprodutivo,
+                    **genealogia
+                )
+                vacas_para_criar.append((vaca_obj, data_nasc, peso, estabulo_obj, data_mov, motivo_mov))
                 relatorio_sucessos.append({
                     'linha': num_linha,
                     'brinco': brinco_num,
@@ -591,15 +488,11 @@ class ImportacaoVacasView(APIView):
                     'raca': raca_obj.name,
                     'nascimento': data_nasc.strftime('%d/%m/%Y') if data_nasc else None,
                     'peso': float(peso) if peso else None,
-                    'status': vaca_obj.status,
-                    'escore': float(vaca_obj.score),
-                    'reprodutivo': vaca_obj.reproductive_status,
+                    'status': status_vaca,
+                    'escore': float(escore),
+                    'reprodutivo': status_reprodutivo,
                     'estabulo': estabulo_obj.name if estabulo_obj else 'Sem estábulo inicial',
-                    'genealogia': {
-                        campo: getattr(vaca_obj, campo)
-                        for campo in SEXO_POR_CAMPO_GENEALOGIA
-                    },
-                    'acao': 'atualizada' if vaca_existente else 'cadastrada',
+                    'genealogia': genealogia,
                 })
 
         if abortar_em_erro and relatorio_erros:
@@ -614,125 +507,32 @@ class ImportacaoVacasView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        registros_importados = [
-            (*registro, True) for registro in vacas_para_criar
-        ] + [
-            (*registro, False) for registro in vacas_para_atualizar
-        ]
         total_salvos = 0
-        total_cadastrados = len(vacas_para_criar)
-        total_atualizados = len(vacas_para_atualizar)
-        total_ancestrais_cadastrados = 0
-        genealogias_importadas = [
-            {
-                campo: getattr(vaca_obj, campo)
-                for campo in SEXO_POR_CAMPO_GENEALOGIA
-            }
-            for vaca_obj, *_ in registros_importados
-        ]
-        animais_importados = [
-            (vaca_obj.register_number, "F")
-            for vaca_obj, *_ in vacas_para_criar
-        ]
-        if dry_run:
-            try:
-                total_ancestrais_cadastrados = cadastrar_ancestrais_genealogicos(
-                    genealogias_importadas,
-                    animais_importados,
-                    dry_run=True,
-                )
-            except ValueError as erro:
-                return Response(
-                    {"sucesso": False, "mensagem": str(erro), "total_importados": 0},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-        if not dry_run and registros_importados:
+        if not dry_run and vacas_para_criar:
             try:
                 with transaction.atomic():
-                    total_ancestrais_cadastrados = cadastrar_ancestrais_genealogicos(
-                        genealogias_importadas,
-                        animais_importados,
-                    )
-                    movimentacoes_existentes = {}
-                    if vacas_para_atualizar:
-                        ids_atualizados = [
-                            registro[0].pk for registro in vacas_para_atualizar
-                        ]
-                        for animal_id, quadrant_id in (
-                            AnimalMovement.objects.filter(
-                                animal_id__in=ids_atualizados
-                            )
-                            .order_by('animal_id', '-movement_date', '-id')
-                            .values_list('animal_id', 'quadrant_id')
-                        ):
-                            movimentacoes_existentes.setdefault(
-                                animal_id,
-                                quadrant_id,
-                            )
                     if connection.features.can_return_rows_from_bulk_insert:
-                        nascimentos_para_criar = []
-                        nascimentos_para_atualizar = []
-                        for (
-                            vaca_obj,
-                            data_nasc,
-                            peso,
-                            _,
-                            _,
-                            _,
-                            is_new,
-                        ) in registros_importados:
+                        nascimentos = []
+                        for vaca_obj, data_nasc, peso, _, _, _ in vacas_para_criar:
                             if data_nasc:
-                                if not is_new and vaca_obj.birth_id:
-                                    nascimento = vaca_obj.birth
-                                    nascimento.date = data_nasc
-                                    nascimentos_para_atualizar.append(nascimento)
-                                else:
-                                    peso_nasc = (
-                                        peso
-                                        if peso and peso < Decimal('100.00')
-                                        else Decimal('35.00')
-                                    )
-                                    nascimento = Birth(
-                                        date=data_nasc,
-                                        weight=peso_nasc,
-                                        occurrence=parto_ocorrencia,
-                                    )
-                                    nascimentos_para_criar.append((vaca_obj, nascimento))
+                                peso_nasc = peso if peso and peso < Decimal('100.00') else Decimal('35.00')
+                                nascimento = Birth(
+                                    date=data_nasc,
+                                    weight=peso_nasc,
+                                    occurrence=parto_ocorrencia,
+                                )
+                                nascimentos.append((vaca_obj, nascimento))
 
-                        if nascimentos_para_criar:
+                        if nascimentos:
                             Birth.objects.bulk_create(
-                                [nascimento for _, nascimento in nascimentos_para_criar],
+                                [nascimento for _, nascimento in nascimentos],
                                 batch_size=500,
                             )
-                            for vaca_obj, nascimento in nascimentos_para_criar:
+                            for vaca_obj, nascimento in nascimentos:
                                 vaca_obj.birth = nascimento
 
-                        if nascimentos_para_atualizar:
-                            Birth.objects.bulk_update(
-                                nascimentos_para_atualizar,
-                                ['date'],
-                                batch_size=500,
-                            )
-
-                        Cow.objects.bulk_create(
-                            [registro[0] for registro in vacas_para_criar],
-                            batch_size=500,
-                        )
-                        if vacas_para_atualizar:
-                            Cow.objects.bulk_update(
-                                [registro[0] for registro in vacas_para_atualizar],
-                                [
-                                    'name',
-                                    'breed',
-                                    'status',
-                                    'score',
-                                    'reproductive_status',
-                                    'birth',
-                                    *SEXO_POR_CAMPO_GENEALOGIA,
-                                ],
-                                batch_size=500,
-                            )
+                        vacas = [registro[0] for registro in vacas_para_criar]
+                        Cow.objects.bulk_create(vacas, batch_size=500)
 
                         pesagens = [
                             WeightHistory(
@@ -740,7 +540,7 @@ class ImportacaoVacasView(APIView):
                                 weight=peso,
                                 weighing_date=data_mov or data_nasc or hoje,
                             )
-                            for vaca_obj, data_nasc, peso, _, data_mov, _, _ in registros_importados
+                            for vaca_obj, data_nasc, peso, _, data_mov, _ in vacas_para_criar
                             if peso
                         ]
                         if pesagens:
@@ -754,75 +554,29 @@ class ImportacaoVacasView(APIView):
                                 movement_date=data_mov,
                                 movement_reason=motivo_mov,
                             )
-                            for (
-                                vaca_obj,
-                                _,
-                                _,
-                                estabulo_obj,
-                                data_mov,
-                                motivo_mov,
-                                is_new,
-                            ) in registros_importados
+                            for vaca_obj, _, _, estabulo_obj, data_mov, motivo_mov in vacas_para_criar
                             if estabulo_obj
-                            and (
-                                is_new
-                                or movimentacoes_existentes.get(vaca_obj.pk)
-                                != estabulo_obj.pk
-                            )
                         ]
                         if movimentacoes:
                             AnimalMovement.objects.bulk_create(movimentacoes, batch_size=500)
                     else:
-                        for (
-                            vaca_obj,
-                            data_nasc,
-                            peso,
-                            estabulo_obj,
-                            data_mov,
-                            motivo_mov,
-                            is_new,
-                        ) in registros_importados:
+                        for vaca_obj, data_nasc, peso, estabulo_obj, data_mov, motivo_mov in vacas_para_criar:
                             if data_nasc:
-                                if not is_new and vaca_obj.birth_id:
-                                    vaca_obj.birth.date = data_nasc
-                                    vaca_obj.birth.save(update_fields=['date'])
-                                else:
-                                    peso_nasc = (
-                                        peso
-                                        if peso and peso < Decimal('100.00')
-                                        else Decimal('35.00')
-                                    )
-                                    vaca_obj.birth = Birth.objects.create(
-                                        date=data_nasc,
-                                        weight=peso_nasc,
-                                        occurrence=parto_ocorrencia,
-                                    )
-
-                            if is_new:
-                                vaca_obj.save()
-                            else:
-                                vaca_obj.save(
-                                    update_fields=[
-                                        'name',
-                                        'breed',
-                                        'status',
-                                        'score',
-                                        'reproductive_status',
-                                        'birth',
-                                        *SEXO_POR_CAMPO_GENEALOGIA,
-                                    ]
+                                peso_nasc = peso if peso and peso < Decimal('100.00') else Decimal('35.00')
+                                vaca_obj.birth = Birth.objects.create(
+                                    date=data_nasc,
+                                    weight=peso_nasc,
+                                    occurrence=parto_ocorrencia,
                                 )
+
+                            vaca_obj.save()
                             if peso:
                                 WeightHistory.objects.create(
                                     animal=vaca_obj,
                                     weight=peso,
                                     weighing_date=data_mov or data_nasc or hoje,
                                 )
-                            if estabulo_obj and (
-                                is_new
-                                or movimentacoes_existentes.get(vaca_obj.pk)
-                                != estabulo_obj.pk
-                            ):
+                            if estabulo_obj:
                                 AnimalMovement.objects.create(
                                     animal=vaca_obj,
                                     quadrant=estabulo_obj,
@@ -830,14 +584,8 @@ class ImportacaoVacasView(APIView):
                                     movement_date=data_mov,
                                     movement_reason=motivo_mov,
                                 )
-                                movimentacoes_existentes[vaca_obj.pk] = estabulo_obj.pk
 
-                total_salvos = len(registros_importados)
-            except ValueError as erro:
-                return Response(
-                    {"sucesso": False, "mensagem": str(erro), "total_importados": 0},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+                total_salvos = len(vacas_para_criar)
             except IntegrityError:
                 return Response(
                     {
@@ -848,13 +596,13 @@ class ImportacaoVacasView(APIView):
                     status=status.HTTP_409_CONFLICT,
                 )
         elif dry_run:
-            total_salvos = len(registros_importados)
+            total_salvos = len(vacas_para_criar)
 
-        resumo = f"{total_cadastrados} novo(s), {total_atualizados} atualizado(s)"
-        if dry_run:
-            msg = f"[Simulação] {resumo} validado(s)."
-        else:
-            msg = f"Importação concluída: {resumo}."
+        msg = (
+            f"[Simulação] {total_salvos} bovino(s) validado(s) com sucesso."
+            if dry_run else
+            f"{total_salvos} bovino(s) cadastrado(s) com sucesso via importação."
+        )
         if relatorio_erros:
             msg += f" {len(relatorio_erros)} linha(s) tiveram erros e foram ignoradas."
 
@@ -864,17 +612,10 @@ class ImportacaoVacasView(APIView):
             'mensagem': msg,
             'total_linhas_processadas': len(linhas_dados),
             'total_importados': total_salvos,
-            'total_cadastrados': total_cadastrados,
-            'total_atualizados': total_atualizados,
-            'total_ancestrais_cadastrados': total_ancestrais_cadastrados,
             'total_falhas': len(relatorio_erros),
             'erros': relatorio_erros,
             'exemplos_importados': relatorio_sucessos[:10]
-        }, status=(
-            status.HTTP_201_CREATED
-            if total_cadastrados > 0 and not dry_run
-            else status.HTTP_200_OK
-        ))
+        }, status=status.HTTP_201_CREATED if total_salvos > 0 and not dry_run else status.HTTP_200_OK)
 
     def _gerar_modelo_xlsx(self):
         """Gera a planilha modelo oficial (.xlsx) formatada para cadastro de bovinos."""

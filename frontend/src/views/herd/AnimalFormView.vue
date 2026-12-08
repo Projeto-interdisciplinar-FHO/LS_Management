@@ -200,7 +200,33 @@
               <span v-if="fieldErrors.movement_reason" class="field__error" role="alert">{{ fieldErrors.movement_reason }}</span>
             </div>
           </div>
+        </section>
 
+        <details class="card genealogy-fields-card">
+          <summary class="card__head genealogy-fields-card__summary">
+            <div>
+              <h2 class="card__title">Genealogia por brinco (opcional · até 3ª geração)</h2>
+              <p class="card__desc">Informe os números de brinco de pais, avós e bisavós para compor a árvore genealógica.</p>
+            </div>
+            <span class="badge">{{ contarGenealogia(formData) }} / 14</span>
+          </summary>
+          <div class="card__body grid grid--2">
+            <div v-for="campo in CAMPOS_GENEALOGIA" :key="`cow-${campo.key}`" class="field">
+              <label class="field__label" :for="`cow-${campo.key}`">{{ campo.label }}</label>
+              <input
+                :id="`cow-${campo.key}`"
+                v-model="formData[campo.key]"
+                class="input"
+                type="number"
+                min="1"
+                step="1"
+                placeholder="Nº do brinco (opcional)"
+              >
+            </div>
+          </div>
+        </details>
+
+        <section class="card">
           <footer class="card__foot">
             <button type="button" class="btn" @click="$router.push('/animais')">Cancelar</button>
             <button
@@ -290,7 +316,33 @@
               <span class="field__label">Touro ativo para reprodução</span>
             </label>
           </div>
+        </section>
 
+        <details class="card genealogy-fields-card">
+          <summary class="card__head genealogy-fields-card__summary">
+            <div>
+              <h2 class="card__title">Genealogia do touro por brinco (opcional · até 3ª geração)</h2>
+              <p class="card__desc">Informe os números de brinco de pais, avós e bisavós do reprodutor.</p>
+            </div>
+            <span class="badge">{{ contarGenealogia(bullForm) }} / 14</span>
+          </summary>
+          <div class="card__body grid grid--2">
+            <div v-for="campo in CAMPOS_GENEALOGIA" :key="`bull-${campo.key}`" class="field">
+              <label class="field__label" :for="`bull-${campo.key}`">{{ campo.label }}</label>
+              <input
+                :id="`bull-${campo.key}`"
+                v-model="bullForm[campo.key]"
+                class="input"
+                type="number"
+                min="1"
+                step="1"
+                placeholder="Nº do brinco (opcional)"
+              >
+            </div>
+          </div>
+        </details>
+
+        <section class="card">
           <footer class="card__foot">
             <button type="button" class="btn" @click="$router.push({ path: '/animais', query: { aba: 'touros' } })">Cancelar</button>
             <button
@@ -366,6 +418,46 @@ function todayIso() {
   return localDate.toISOString().slice(0, 10);
 }
 
+const CAMPOS_GENEALOGIA = [
+  { key: 'brinco_pai', label: 'Brinco do Pai' },
+  { key: 'brinco_mae', label: 'Brinco da Mãe' },
+  { key: 'brinco_avo_paterno', label: 'Avô paterno (pai do pai)' },
+  { key: 'brinco_avo_paterna', label: 'Avó paterna (mãe do pai)' },
+  { key: 'brinco_avo_materno', label: 'Avô materno (pai da mãe)' },
+  { key: 'brinco_avo_materna', label: 'Avó materna (mãe da mãe)' },
+  { key: 'brinco_bisavo_pai_avo_paterno', label: 'Bisavô (pai do avô paterno)' },
+  { key: 'brinco_bisavo_mae_avo_paterno', label: 'Bisavó (mãe do avô paterno)' },
+  { key: 'brinco_bisavo_pai_avo_paterna', label: 'Bisavô (pai da avó paterna)' },
+  { key: 'brinco_bisavo_mae_avo_paterna', label: 'Bisavó (mãe da avó paterna)' },
+  { key: 'brinco_bisavo_pai_avo_materno', label: 'Bisavô (pai do avô materno)' },
+  { key: 'brinco_bisavo_mae_avo_materno', label: 'Bisavó (mãe do avô materno)' },
+  { key: 'brinco_bisavo_pai_avo_materna', label: 'Bisavô (pai da avó materna)' },
+  { key: 'brinco_bisavo_mae_avo_materna', label: 'Bisavó (mãe da avó materna)' },
+];
+
+function genealogiaVazia() {
+  return Object.fromEntries(CAMPOS_GENEALOGIA.map((c) => [c.key, '']));
+}
+
+function extrairGenealogia(registro) {
+  return Object.fromEntries(
+    CAMPOS_GENEALOGIA.map((c) => [c.key, registro?.[c.key] ?? ''])
+  );
+}
+
+function payloadGenealogia(origem) {
+  return Object.fromEntries(
+    CAMPOS_GENEALOGIA.map((c) => {
+      const v = origem?.[c.key];
+      return [c.key, v === '' || v === null || v === undefined ? null : Number(v)];
+    })
+  );
+}
+
+function contarGenealogia(origem) {
+  return CAMPOS_GENEALOGIA.filter((c) => origem?.[c.key] !== '' && origem?.[c.key] !== null && origem?.[c.key] !== undefined).length;
+}
+
 const formData = ref({
   name: '',
   register_number: '',
@@ -377,6 +469,7 @@ const formData = ref({
   movement_type: '',
   movement_date: todayIso(),
   movement_reason: 'Lotação inicial',
+  ...genealogiaVazia(),
 });
 
 const bullForm = ref({
@@ -384,6 +477,7 @@ const bullForm = ref({
   register_number: '',
   breed: '',
   active: true,
+  ...genealogiaVazia(),
 });
 
 watch(animalType, () => {
@@ -439,6 +533,7 @@ async function loadAnimal() {
       status: animal.status || 'active',
       score: Number(animal.score ?? 0),
       reproductive_status: Boolean(animal.reproductive_status),
+      ...extrairGenealogia(animal),
       quadrant: latest && idRelacao(latest.quadrant) ? String(idRelacao(latest.quadrant)) : '',
       movement_type: latest && idRelacao(latest.movement_type)
         ? String(idRelacao(latest.movement_type))
@@ -507,6 +602,7 @@ function animalPayload() {
     status: formData.value.status || 'active',
     score: normalizedScore,
     reproductive_status: Boolean(formData.value.reproductive_status),
+    ...payloadGenealogia(formData.value),
   };
 }
 
@@ -580,6 +676,7 @@ async function loadBull() {
       register_number: bull.register_number ?? '',
       breed: idRelacao(bull.breed) ? String(idRelacao(bull.breed)) : '',
       active: Boolean(bull.active),
+      ...extrairGenealogia(bull),
     };
   } catch (error) {
     console.error('Erro ao carregar touro para edição:', error);
@@ -604,6 +701,7 @@ async function saveBull() {
       register_number: Number(bullForm.value.register_number),
       breed: Number(bullForm.value.breed),
       active: Boolean(bullForm.value.active),
+      ...payloadGenealogia(bullForm.value),
     };
     if (isEditBull) {
       await api.updateBull(editBullId, payload);
