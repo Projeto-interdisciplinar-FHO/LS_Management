@@ -40,27 +40,30 @@ class GeminiReproductionAdapter:
         Envia a árvore genealógica de ambos os animais para análise do Gemini
         e retorna o diagnóstico estruturado sobre consanguinidade e viabilidade reprodutiva.
         """
-        # Se não há API_KEY configurada, mas detectamos parentesco direto no banco, já emitimos a reprovação segura!
-        if not self.client:
-            if parentesco_direto:
-                return {
-                    "apto": False,
-                    "status": "REPROVADO_CONSANGUINIDADE",
-                    "nivel_risco_consanguinidade": "CRITICO" if parentesco_direto.get("grau") == 1 else "ALTO",
-                    "geracao_parentesco_detectada": parentesco_direto.get("grau"),
-                    "ancestrais_comuns": [
-                        {
-                            "id": dados_macho.get("id"),
-                            "nome": dados_macho.get("nome"),
-                            "parentesco_na_femea": parentesco_direto.get("tipo"),
-                            "parentesco_no_macho": "O próprio reprodutor"
-                        }
-                    ],
-                    "analise_genealogica": parentesco_direto.get("descricao"),
-                    "analise_zootecnica_complementar": f"ECC da vaca: {dados_femea.get('escore_ecc')}.",
-                    "veredito_final": f"Cruzamento reprovado: {parentesco_direto.get('descricao')} (API do Gemini não configurada para análise textual expandida)."
-                }
+        if parentesco_direto:
+            ancestrais_comuns = parentesco_direto.get("ancestrais_comuns", [])
+            return {
+                "apto": False,
+                "status": "REPROVADO_CONSANGUINIDADE",
+                "hard_block": True,
+                "bloqueio_motivo": parentesco_direto.get("descricao"),
+                "nivel_risco_consanguinidade": "CRITICO" if parentesco_direto.get("grau") == 1 else "ALTO",
+                "geracao_parentesco_detectada": parentesco_direto.get("grau"),
+                "ancestrais_comuns": ancestrais_comuns or [
+                    {
+                        "id": dados_macho.get("id"),
+                        "nome": dados_macho.get("nome"),
+                        "parentesco_na_femea": parentesco_direto.get("tipo"),
+                        "parentesco_no_macho": "O próprio reprodutor",
+                    }
+                ],
+                "analise_genealogica": parentesco_direto.get("descricao"),
+                "analise_zootecnica_complementar": f"ECC da vaca: {dados_femea.get('escore_ecc')}.",
+                "veredito_final": f"Cruzamento reprovado: {parentesco_direto.get('descricao')}",
+            }
 
+        # Sem a chave da API, a análise permanece indisponível e não aprova o cruzamento.
+        if not self.client:
             return {
                 "apto": False,
                 "status": "ERRO_CONFIGURACAO",
