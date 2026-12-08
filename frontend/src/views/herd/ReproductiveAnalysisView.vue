@@ -194,17 +194,35 @@
 
               <div class="repro-download-bar">
                 <div>
-                  <strong>Documento técnico completo</strong>
-                  <p>Inclui análise genealógica detalhada, parecer zootécnico e tabela de ancestrais.</p>
+                  <strong>Ações pós-análise</strong>
+                  <p>Baixe o parecer técnico completo ou registre a inseminação diretamente para este acasalamento.</p>
                 </div>
-                <button
-                  type="button"
-                  class="btn btn--primary"
-                  @click="abrirModalDownload(analiseAtual)"
-                >
-                  <AppIcon name="download" :size="15" />
-                  Baixar relatório
-                </button>
+                <div class="repro-download-bar__actions">
+                  <button
+                    type="button"
+                    class="btn"
+                    @click="abrirModalDownload(analiseAtual)"
+                  >
+                    <AppIcon name="download" :size="15" />
+                    Baixar relatório
+                  </button>
+                  <span
+                    v-if="analiseAtual.inseminacaoRegistrada"
+                    class="badge badge--ok"
+                  >
+                    <AppIcon name="check-circle" :size="14" />
+                    Inseminação registrada
+                  </span>
+                  <button
+                    v-else-if="!analiseFalhou"
+                    type="button"
+                    class="btn btn--primary"
+                    @click="abrirModalInseminacao(analiseAtual)"
+                  >
+                    <AppIcon name="dna" :size="15" />
+                    Registrar inseminação
+                  </button>
+                </div>
               </div>
             </div>
           </article>
@@ -351,6 +369,77 @@
           <button type="button" class="btn" @click="analiseParaDownload = null">Fechar</button>
         </template>
       </AppModal>
+
+      <AppModal
+        v-if="analiseParaInseminar"
+        titulo="Registrar inseminação a partir da análise"
+        @fechar="fecharModalInseminacao"
+      >
+        <form id="form-insem-ia" class="stack" @submit.prevent="confirmarRegistroInseminacao">
+          <p
+            v-if="!analiseParaInseminar.resultado?.apto"
+            class="alert alert--warn"
+            role="status"
+          >
+            <AppIcon name="alert" :size="16" />
+            <span>
+              <strong>Atenção:</strong> este cruzamento não foi aprovado pela IA
+              ({{ analiseParaInseminar.resultado?.nivel_risco_consanguinidade || 'risco detectado' }}).
+              Confirme apenas se houver decisão técnica do profissional responsável.
+            </span>
+          </p>
+
+          <div class="grid grid--2">
+            <div class="field">
+              <label class="field__label">Matriz selecionada</label>
+              <input :value="analiseParaInseminar.matriz" class="input" type="text" disabled>
+            </div>
+            <div class="field">
+              <label class="field__label">Touro selecionado</label>
+              <input :value="analiseParaInseminar.touro" class="input" type="text" disabled>
+            </div>
+          </div>
+
+          <div class="grid grid--2">
+            <div class="field">
+              <label class="field__label" for="ia-insem-metodo">Tipo de procedimento</label>
+              <select id="ia-insem-metodo" v-model="insemForm.method" class="select" :disabled="savingInsem">
+                <option value="IA">Inseminação artificial (IA)</option>
+                <option value="TE">Transplante de embrião (TE)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field__label" for="ia-insem-data">Data do procedimento *</label>
+              <input id="ia-insem-data" v-model="insemForm.date" class="input" type="date" required :disabled="savingInsem">
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="ia-insem-obs">Observações / justificativa técnica</label>
+            <textarea
+              id="ia-insem-obs"
+              v-model.trim="insemForm.notes"
+              class="textarea"
+              rows="3"
+              placeholder="Opcional — anotações do veterinário ou responsável"
+              :disabled="savingInsem"
+            ></textarea>
+          </div>
+
+          <p v-if="insemModalError" class="alert alert--danger" role="alert">
+            <AppIcon name="alert" :size="16" />
+            <span>{{ insemModalError }}</span>
+          </p>
+        </form>
+
+        <template #rodape>
+          <button type="button" class="btn" :disabled="savingInsem" @click="fecharModalInseminacao">Cancelar</button>
+          <button type="submit" form="form-insem-ia" class="btn btn--primary" :disabled="savingInsem">
+            <AppIcon name="dna" :size="15" />
+            {{ savingInsem ? 'Registrando...' : 'Confirmar inseminação' }}
+          </button>
+        </template>
+      </AppModal>
     </div>
   </AppShell>
 </template>
@@ -421,6 +510,66 @@ function escaparHtml(valor) {
 }
 
 const analiseParaDownload = ref(null);
+const analiseParaInseminar = ref(null);
+const savingInsem = ref(false);
+const insemModalError = ref('');
+
+function dataHojeIso() {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+const insemForm = ref({
+  method: 'IA',
+  date: dataHojeIso(),
+  notes: '',
+});
+
+function abrirModalInseminacao(analise) {
+  if (!analise) return;
+  insemModalError.value = '';
+  const statusIa = analise.resultado?.apto ? 'Aprovado pela IA' : 'Registrado sob decisão técnica após alerta da IA';
+  insemForm.value = {
+    method: 'IA',
+    date: dataHojeIso(),
+    notes: analise.observacoes ? `${statusIa} · ${analise.observacoes}` : statusIa,
+  };
+  analiseParaInseminar.value = analise;
+}
+
+function fecharModalInseminacao() {
+  if (savingInsem.value) return;
+  analiseParaInseminar.value = null;
+  insemModalError.value = '';
+}
+
+async function confirmarRegistroInseminacao() {
+  const analise = analiseParaInseminar.value;
+  if (!analise || savingInsem.value) return;
+  savingInsem.value = true;
+  insemModalError.value = '';
+  try {
+    await api.post('inseminations/', {
+      mother: Number(analise.cowId),
+      father: Number(analise.bullId),
+      date: insemForm.value.date,
+      method: insemForm.value.method,
+      notes: insemForm.value.notes,
+    });
+    analise.inseminacaoRegistrada = true;
+    toast.sucesso(
+      insemForm.value.method === 'TE'
+        ? `Transplante de embrião registrado para ${analise.matriz}.`
+        : `Inseminação registrada para ${analise.matriz} × ${analise.touro}.`
+    );
+    analiseParaInseminar.value = null;
+  } catch (err) {
+    console.error('Erro ao registrar inseminação pela análise de IA:', err);
+    insemModalError.value = apiErrorMessage(err, 'Não foi possível registrar a inseminação.');
+  } finally {
+    savingInsem.value = false;
+  }
+}
 
 function abrirModalDownload(analise) {
   if (!analise) return;
@@ -656,11 +805,14 @@ async function solicitarAnalise() {
     const touro = bulls.value.find((bull) => String(bull.id) === bullId.value);
     analises.value.unshift({
       id: `${Date.now()}-${cowId.value}-${bullId.value}`,
+      cowId: Number(cowId.value),
+      bullId: Number(bullId.value),
       data: new Date().toISOString(),
       matriz: matriz ? animalLabel(matriz) : `Matriz #${cowId.value}`,
       touro: touro ? animalLabel(touro) : `Touro #${bullId.value}`,
       observacoes: observacoes.value,
       resultado: response.data,
+      inseminacaoRegistrada: false,
     });
     aba.value = 'resultados';
   } catch (analysisError) {
@@ -734,6 +886,13 @@ onMounted(loadAnimals);
 .repro-export-option__badge--doc { background: var(--info-soft); color: var(--info); }
 .repro-export-option__badge--xls { background: var(--ok-soft); color: var(--ok); }
 .repro-export-option__badge--csv { background: var(--warn-soft); color: var(--warn); }
+
+.repro-download-bar__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
 
 .repro-kpi {
   display: flex;
