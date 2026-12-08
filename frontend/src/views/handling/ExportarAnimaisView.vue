@@ -292,7 +292,7 @@
               <div>
                 <button type="button" class="btn" :disabled="downloadingTemplate || importing" @click="downloadTemplate">
                   <AppIcon name="download" :size="15" />
-                  {{ downloadingTemplate ? 'Baixando modelo...' : `Baixar modelo de ${importType === 'vacas' ? 'animais' : 'ordenhas'} (.xlsx)` }}
+                  {{ downloadingTemplate ? 'Baixando modelo...' : `Baixar modelo de ${importType === 'vacas' ? 'vacas' : importType === 'bois' ? 'bois' : 'ordenhas'} (.xlsx)` }}
                 </button>
               </div>
             </div>
@@ -319,6 +319,61 @@
             <AppIcon name="check-circle" :size="16" />
             <span>{{ importSuccess }}</span>
           </p>
+          <div v-if="importRowErrors.length || importRowSuccesses.length" class="import-errors-accordion">
+            <button
+              type="button"
+              class="import-errors-accordion__trigger"
+              :class="{ 'is-open': showImportErrors }"
+              :aria-expanded="showImportErrors"
+              @click="showImportErrors = !showImportErrors"
+            >
+              <span class="import-errors-accordion__label">
+                <AppIcon name="clipboard" :size="16" />
+                <span>
+                  Ver detalhes da importação
+                  ({{ importSavedCount ?? importRowSuccesses.length }} importado(s) · {{ importRowErrors.length }} ignorado(s))
+                </span>
+              </span>
+              <AppIcon name="chevron-down" :size="15" class="import-errors-accordion__chevron" />
+            </button>
+            <div v-if="showImportErrors" class="import-errors-accordion__body stack">
+              <div class="import-report__head">
+                <span class="text-muted">Resumo do que foi importado e do que foi ignorado nesta planilha.</span>
+                <button type="button" class="btn btn--sm" @click="baixarRelatorioImportacao">
+                  <AppIcon name="download" :size="14" />
+                  Baixar relatório (.csv)
+                </button>
+              </div>
+
+              <div v-if="importRowSuccesses.length" class="import-report__section">
+                <strong class="import-report__title import-report__title--ok">
+                  Importados com sucesso ({{ importSavedCount ?? importRowSuccesses.length }})
+                </strong>
+                <ul class="import-success-list">
+                  <li v-for="(item, idx) in importRowSuccesses" :key="`imp-ok-${idx}`">
+                    <span class="mono">Linha {{ item.linha ?? '?' }}</span>
+                    <span v-if="item.brinco" class="mono">· #{{ item.brinco }}</span>
+                    <span v-if="item.nome">({{ item.nome }})</span>
+                    <span v-if="item.raca" class="text-muted">— {{ item.raca }}</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div v-if="importRowErrors.length" class="import-report__section">
+                <strong class="import-report__title import-report__title--danger">
+                  Linhas ignoradas por erro ({{ importRowErrors.length }})
+                </strong>
+                <ul class="import-errors-list">
+                  <li v-for="(item, idx) in importRowErrors" :key="`imp-err-${idx}`">
+                    <span class="mono">Linha {{ item.linha ?? '?' }}</span>
+                    <span v-if="item.brinco" class="mono">· #{{ item.brinco }}</span>
+                    <span v-if="item.nome">({{ item.nome }})</span>:
+                    {{ Array.isArray(item.erros) ? item.erros.join(' ') : (item.erro || item.mensagem || JSON.stringify(item)) }}
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
         </div>
 
         <footer class="card__foot row--between export-footer">
@@ -366,6 +421,10 @@ const importing = ref(false);
 const downloadingTemplate = ref(false);
 const importError = ref('');
 const importSuccess = ref('');
+const importRowErrors = ref([]);
+const importRowSuccesses = ref([]);
+const importSavedCount = ref(null);
+const showImportErrors = ref(false);
 const quadrants = ref([]);
 const quadrantId = ref('all');
 const loading = ref(true);
@@ -748,6 +807,10 @@ function onSelectImportFile(event) {
   importFileName.value = file ? file.name : '';
   importError.value = '';
   importSuccess.value = '';
+  importRowErrors.value = [];
+  importRowSuccesses.value = [];
+  importSavedCount.value = null;
+  showImportErrors.value = false;
 }
 
 function endpointImportacao(tipo) {
@@ -807,6 +870,10 @@ async function submitImport() {
   importing.value = true;
   importError.value = '';
   importSuccess.value = '';
+  importRowErrors.value = [];
+  importRowSuccesses.value = [];
+  importSavedCount.value = null;
+  showImportErrors.value = false;
   try {
     const formData = new FormData();
     formData.append('arquivo', importFile.value);
@@ -815,6 +882,14 @@ async function submitImport() {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
     const data = response.data || {};
+    const erros = Array.isArray(data.erros) ? data.erros : [];
+    const sucessos = Array.isArray(data.exemplos_importados)
+      ? data.exemplos_importados
+      : (Array.isArray(data.sucessos) ? data.sucessos : []);
+    const salvos = data.total_importados ?? data.importados ?? data.cadastrados ?? sucessos.length;
+    importRowErrors.value = erros;
+    importRowSuccesses.value = sucessos;
+    importSavedCount.value = salvos;
     importSuccess.value = data.mensagem || data.detail || 'Planilha importada com sucesso.';
     toast.sucesso(importSuccess.value);
     importFile.value = null;
@@ -822,10 +897,45 @@ async function submitImport() {
     if (importFileInput.value) importFileInput.value.value = '';
   } catch (err) {
     console.error('Erro ao importar planilha:', err);
+    const respData = err?.response?.data;
+    if (Array.isArray(respData?.erros)) importRowErrors.value = respData.erros;
     importError.value = apiErrorMessage(err, 'Não foi possível importar a planilha. Verifique o formato e tente novamente.');
   } finally {
     importing.value = false;
   }
+}
+
+function baixarRelatorioImportacao() {
+  const celula = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const linhas = [['Status', 'Linha', 'Brinco', 'Nome', 'Detalhe']];
+  for (const item of importRowSuccesses.value) {
+    linhas.push([
+      'Importado',
+      item.linha ?? '',
+      item.brinco ?? '',
+      item.nome ?? '',
+      item.raca ? `Raça: ${item.raca}` : 'Cadastrado com sucesso',
+    ]);
+  }
+  for (const item of importRowErrors.value) {
+    linhas.push([
+      'Ignorado (erro)',
+      item.linha ?? '',
+      item.brinco ?? '',
+      item.nome ?? '',
+      Array.isArray(item.erros) ? item.erros.join(' | ') : (item.erro || item.mensagem || ''),
+    ]);
+  }
+  const csv = `\uFEFF${linhas.map((l) => l.map(celula).join(';')).join('\r\n')}`;
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `relatorio_importacao_${importType.value}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  toast.sucesso('Relatório da importação baixado em CSV.');
 }
 
 onMounted(async () => {
@@ -956,6 +1066,93 @@ onMounted(async () => {
 
 .import-dropzone strong { color: var(--text); font-size: var(--fs-md); }
 .import-dropzone span { font-size: var(--fs-xs); color: var(--text-3); }
+
+.import-errors-accordion {
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.import-errors-accordion__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+
+.import-errors-accordion__trigger:hover {
+  background: var(--surface-3);
+}
+
+.import-errors-accordion__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.import-errors-accordion__chevron {
+  flex: none;
+  color: var(--text-2);
+  transition: transform var(--dur) var(--ease);
+}
+
+.import-errors-accordion__trigger.is-open .import-errors-accordion__chevron {
+  transform: rotate(180deg);
+}
+
+.import-errors-accordion__body {
+  padding: 14px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.import-report__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: var(--fs-xs);
+}
+
+.import-report__section {
+  display: grid;
+  gap: 6px;
+}
+
+.import-report__title {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.import-report__title--ok { color: var(--ok); }
+.import-report__title--danger { color: var(--danger); }
+
+.import-success-list,
+.import-errors-list {
+  display: grid;
+  gap: 5px;
+  max-height: 200px;
+  overflow-y: auto;
+  padding-left: 18px;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.import-success-list { color: var(--text); }
+.import-errors-list { color: var(--danger); }
 
 .export-ai-box {
   display: grid;
