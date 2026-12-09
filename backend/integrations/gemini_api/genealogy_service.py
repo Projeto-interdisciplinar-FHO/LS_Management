@@ -46,7 +46,9 @@ class GenealogyReproductionService:
                 "geracao_parentesco_detectada": None,
                 "ancestrais_comuns": [],
                 "analise_genealogica": "É obrigatório fornecer o ID da fêmea (vaca/matriz) e do macho (touro/reprodutor).",
-                "analise_zootecnica_complementar": "",
+                "analise_zootecnica_complementar": (
+                    "A IA não gerou o parecer zootécnico porque faltam os IDs da fêmea e do macho."
+                ),
                 "veredito_final": "Forneça os IDs da vaca e do touro para validação genealógica."
             }
 
