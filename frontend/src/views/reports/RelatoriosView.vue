@@ -9,6 +9,14 @@
       >
         <template #acoes>
           <button
+            type="button"
+            class="btn"
+            @click="abrirModalEstabulos"
+          >
+            <AppIcon name="barn" :size="15" />
+            Exportar estábulos
+          </button>
+          <button
             v-if="selectedAnimalId && !loading"
             type="button"
             class="btn"
@@ -34,11 +42,18 @@
           <div class="field relatorio-selector__field">
             <label class="field__label" for="escopo">Escopo do relatório</label>
             <select id="escopo" v-model="selectedAnimalId" class="select" @change="handleSelectionChange">
-              <option value="" disabled>Selecione o rebanho ou um animal específico...</option>
+              <option value="" disabled>Selecione o rebanho, um estábulo ou um animal específico...</option>
               <option value="all">Rebanho inteiro — todos os animais ({{ animalsList.length }})</option>
-              <option v-for="animal in animalsList" :key="animal.id" :value="String(animal.id)">
-                #{{ animal.register_number }} — {{ animal.name || 'Sem nome' }}
-              </option>
+              <optgroup v-if="quadrantsList.length" label="Por estábulo">
+                <option v-for="q in quadrantsList" :key="`q-${q.id}`" :value="`estabulo:${q.id}`">
+                  {{ q.name || `Estábulo ${q.id}` }} ({{ animaisDoEstabulo(q.id).length }}/{{ q.max_animals || '—' }} cabeças)
+                </option>
+              </optgroup>
+              <optgroup label="Por animal">
+                <option v-for="animal in animalsList" :key="animal.id" :value="String(animal.id)">
+                  #{{ animal.register_number }} — {{ animal.name || 'Sem nome' }}
+                </option>
+              </optgroup>
             </select>
           </div>
           <div v-if="animalSelecionado" class="relatorio-selector__badges">
@@ -48,6 +63,14 @@
             </span>
             <span class="badge">{{ nomeRaca(animalSelecionado.breed) }}</span>
             <span class="badge badge--info">ECC: {{ Number(animalSelecionado.score || 0).toFixed(1) }}</span>
+          </div>
+          <div v-else-if="estabuloSelecionado" class="relatorio-selector__badges">
+            <span class="badge badge--ok">
+              <span class="badge__dot"></span>
+              {{ animaisNoEscopo.length }} / {{ estabuloSelecionado.max_animals || '—' }} cabeças
+            </span>
+            <span v-if="estabuloSelecionado.area" class="badge">{{ fmt(estabuloSelecionado.area) }} m²</span>
+            <span v-if="estabuloSelecionado.description" class="badge badge--info">{{ estabuloSelecionado.description }}</span>
           </div>
         </div>
       </section>
@@ -81,9 +104,9 @@
           <article class="relatorio-kpi">
             <span class="relatorio-kpi__icon relatorio-kpi__icon--accent"><AppIcon name="scale" :size="18" /></span>
             <div>
-              <small>{{ ehRebanho ? 'Pesagens no rebanho' : 'Último peso' }}</small>
-              <strong>{{ ehRebanho ? weightHistory.length : `${weightLabel} kg` }}</strong>
-              <span>{{ ehRebanho ? `${animalsList.length} animais cadastrados` : `${weightHistory.length} pesagem(ns)` }}</span>
+              <small>{{ ehGrupo ? (ehEstabulo ? 'Pesagens no estábulo' : 'Pesagens no rebanho') : 'Último peso' }}</small>
+              <strong>{{ ehGrupo ? weightHistory.length : `${weightLabel} kg` }}</strong>
+              <span>{{ ehGrupo ? `${animaisNoEscopo.length} animal(is) no escopo` : `${weightHistory.length} pesagem(ns)` }}</span>
             </div>
           </article>
 
@@ -142,27 +165,27 @@
           <article class="card">
             <header class="card__head">
               <div>
-                <h2 class="card__title">{{ ehRebanho ? 'Situação do rebanho' : 'Situação sanitária (vacinas)' }}</h2>
+                <h2 class="card__title">{{ ehGrupo ? (ehEstabulo ? 'Situação no estábulo' : 'Situação do rebanho') : 'Situação sanitária (vacinas)' }}</h2>
                 <p class="card__desc">
-                  {{ ehRebanho ? 'Distribuição dos animais por status atual.' : 'Status das doses e reforços vacinais do animal.' }}
+                  {{ ehGrupo ? 'Distribuição dos animais por status atual.' : 'Status das doses e reforços vacinais do animal.' }}
                 </p>
               </div>
-              <span class="badge">{{ ehRebanho ? `${animalsList.length} animais` : `${vaccineHistory.length} dose(s)` }}</span>
+              <span class="badge">{{ ehGrupo ? `${animaisNoEscopo.length} animais` : `${vaccineHistory.length} dose(s)` }}</span>
             </header>
-            <div v-if="!ehRebanho && vaccineHistory.length === 0" class="empty">
+            <div v-if="!ehGrupo && vaccineHistory.length === 0" class="empty">
               <AppIcon name="syringe" :size="28" />
               <p class="empty__desc">Nenhuma vacinação registrada para este animal.</p>
             </div>
-            <div v-else-if="ehRebanho && animalsList.length === 0" class="empty">
+            <div v-else-if="ehGrupo && animaisNoEscopo.length === 0" class="empty">
               <AppIcon name="animal" :size="28" />
-              <p class="empty__desc">Nenhum animal cadastrado no rebanho.</p>
+              <p class="empty__desc">Nenhum animal alocado neste escopo.</p>
             </div>
             <div v-else class="card__body relatorio-pie-wrap">
               <Doughnut
-                :key="`pie-status-${selectedAnimalId}-${vaccineHistory.length}-${animalsList.length}`"
+                :key="`pie-status-${selectedAnimalId}-${vaccineHistory.length}-${animaisNoEscopo.length}`"
                 :data="pieStatusData"
                 :options="pieOptions"
-                :aria-label="ehRebanho ? 'Gráfico em pizza da situação do rebanho' : 'Gráfico em pizza da situação sanitária'"
+                :aria-label="ehGrupo ? 'Gráfico em pizza da situação dos animais' : 'Gráfico em pizza da situação sanitária'"
               />
             </div>
           </article>
@@ -192,7 +215,7 @@
         </section>
 
         <!-- EVOLUÇÃO DE PESO (para animal específico) -->
-        <section v-if="!ehRebanho" class="card">
+        <section v-if="!ehGrupo" class="card">
           <header class="card__head">
             <div>
               <h2 class="card__title">Evolução de peso</h2>
@@ -302,6 +325,77 @@
           <button type="button" class="btn" @click="showExportModal = false">Fechar</button>
         </template>
       </AppModal>
+
+      <!-- MODAL DE EXPORTAÇÃO DE ESTÁBULOS -->
+      <AppModal
+        v-if="showStablesExportModal"
+        titulo="Exportar estábulos"
+        @fechar="showStablesExportModal = false"
+      >
+        <div class="stack">
+          <div class="field">
+            <label class="field__label" for="export-estabulo-select">Qual estábulo deseja exportar?</label>
+            <select id="export-estabulo-select" v-model="selectedStableExportId" class="select">
+              <option value="todos">Todos os estábulos ({{ quadrantsList.length }})</option>
+              <option v-for="q in quadrantsList" :key="`exp-q-${q.id}`" :value="String(q.id)">
+                {{ q.name || `Estábulo ${q.id}` }} — {{ animaisDoEstabulo(q.id).length }}/{{ q.max_animals || '—' }} cabeças
+              </option>
+            </select>
+          </div>
+
+          <div class="relatorio-stable-summary">
+            <span><strong>{{ estabulosParaExportar.length }}</strong> estábulo(s)</span>
+            <span><strong>{{ totalAnimaisEstabulosExport }}</strong> animal(is) alocado(s)</span>
+            <span>Capacidade total: <strong>{{ capacidadeTotalEstabulosExport }}</strong> cabeças</span>
+          </div>
+
+          <div v-if="!estabulosParaExportar.length" class="empty">
+            <AppIcon name="barn" :size="26" />
+            <p class="empty__desc">Nenhum estábulo cadastrado para exportar.</p>
+          </div>
+
+          <div v-else class="relatorio-export-grid">
+            <button type="button" class="relatorio-export-option" @click="exportarEstabulos('pdf')">
+              <span class="relatorio-export-badge relatorio-export-badge--pdf">PDF</span>
+              <div>
+                <strong>Relatório visual em PDF (.pdf)</strong>
+                <small>Layout completo com lotação, capacidade e animais de cada estábulo.</small>
+              </div>
+              <AppIcon name="download" :size="16" />
+            </button>
+
+            <button type="button" class="relatorio-export-option" @click="exportarEstabulos('doc')">
+              <span class="relatorio-export-badge relatorio-export-badge--doc">DOC</span>
+              <div>
+                <strong>Word / Google Docs (.doc)</strong>
+                <small>Documento editável organizado por estábulo.</small>
+              </div>
+              <AppIcon name="download" :size="16" />
+            </button>
+
+            <button type="button" class="relatorio-export-option" @click="exportarEstabulos('csv')">
+              <span class="relatorio-export-badge relatorio-export-badge--csv">CSV</span>
+              <div>
+                <strong>Planilha Excel / CSV (.csv)</strong>
+                <small>Tabela compatível com Excel com estábulos e animais alocados.</small>
+              </div>
+              <AppIcon name="download" :size="16" />
+            </button>
+
+            <button type="button" class="relatorio-export-option" @click="exportarEstabulos('txt')">
+              <span class="relatorio-export-badge relatorio-export-badge--txt">TXT</span>
+              <div>
+                <strong>Resumo em texto (.txt)</strong>
+                <small>Texto simples pronto para compartilhar ou arquivar.</small>
+              </div>
+              <AppIcon name="download" :size="16" />
+            </button>
+          </div>
+        </div>
+        <template #rodape>
+          <button type="button" class="btn" @click="showStablesExportModal = false">Fechar</button>
+        </template>
+      </AppModal>
     </div>
   </AppShell>
 </template>
@@ -329,7 +423,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import { rotuloSituacao } from '@/utils/statusUtils'
-import { idRelacao } from '@/utils/animalMovementUtils'
+import { idRelacao, ultimaMovimentacaoPorAnimal } from '@/utils/animalMovementUtils'
 
 ChartJS.register(
   ArcElement,
@@ -347,8 +441,12 @@ ChartJS.register(
 const selectedAnimalId = ref('')
 const animalsList = ref([])
 const breedsList = ref([])
+const quadrantsList = ref([])
+const movementsList = ref([])
 const loading = ref(false)
 const showExportModal = ref(false)
+const showStablesExportModal = ref(false)
+const selectedStableExportId = ref('todos')
 
 const weightLabel = ref('0.00')
 const vaccineCount = ref('0')
@@ -359,15 +457,62 @@ const vaccineHistory = ref([])
 const milkHistory = ref([])
 const vetHistory = ref([])
 
+const ultimaMovimentacao = computed(() => ultimaMovimentacaoPorAnimal(movementsList.value))
+
+function animaisDoEstabulo(quadrantId) {
+  const qId = String(quadrantId)
+  return animalsList.value.filter((a) => {
+    const mov = ultimaMovimentacao.value.get(String(a.id))
+    return String(idRelacao(mov?.quadrant)) === qId
+  })
+}
+
 const ehRebanho = computed(() => selectedAnimalId.value === 'all')
+const ehEstabulo = computed(() => String(selectedAnimalId.value).startsWith('estabulo:'))
+const ehGrupo = computed(() => ehRebanho.value || ehEstabulo.value)
+const estabuloSelecionado = computed(() => {
+  if (!ehEstabulo.value) return null
+  const qId = String(selectedAnimalId.value).replace('estabulo:', '')
+  return quadrantsList.value.find((q) => String(q.id) === qId) || null
+})
+const animaisNoEscopo = computed(() => {
+  if (ehEstabulo.value && estabuloSelecionado.value) return animaisDoEstabulo(estabuloSelecionado.value.id)
+  if (ehRebanho.value) return animalsList.value
+  return animalSelecionado.value ? [animalSelecionado.value] : []
+})
 const animalSelecionado = computed(() =>
-  ehRebanho.value ? null : (animalsList.value.find((a) => String(a.id) === String(selectedAnimalId.value)) || null)
+  ehGrupo.value ? null : (animalsList.value.find((a) => String(a.id) === String(selectedAnimalId.value)) || null)
 )
 const tituloEscopo = computed(() => {
   if (ehRebanho.value) return `Rebanho inteiro (${animalsList.value.length} animais)`
+  if (ehEstabulo.value && estabuloSelecionado.value) {
+    return `${estabuloSelecionado.value.name || `Estábulo ${estabuloSelecionado.value.id}`} (${animaisNoEscopo.value.length} animais)`
+  }
   if (!animalSelecionado.value) return 'Animal'
   return `${animalSelecionado.value.name || 'Sem nome'} (#${animalSelecionado.value.register_number})`
 })
+
+const estabulosParaExportar = computed(() => {
+  if (selectedStableExportId.value === 'todos') return quadrantsList.value
+  return quadrantsList.value.filter((q) => String(q.id) === String(selectedStableExportId.value))
+})
+
+const totalAnimaisEstabulosExport = computed(() =>
+  estabulosParaExportar.value.reduce((acc, q) => acc + animaisDoEstabulo(q.id).length, 0)
+)
+
+const capacidadeTotalEstabulosExport = computed(() =>
+  estabulosParaExportar.value.reduce((acc, q) => acc + (Number(q.max_animals) || 0), 0)
+)
+
+function abrirModalEstabulos() {
+  if (ehEstabulo.value && estabuloSelecionado.value) {
+    selectedStableExportId.value = String(estabuloSelecionado.value.id)
+  } else {
+    selectedStableExportId.value = 'todos'
+  }
+  showStablesExportModal.value = true
+}
 
 function nomeRaca(breedRef) {
   const id = idRelacao(breedRef)
@@ -461,11 +606,12 @@ const pieEventosData = computed(() => ({
 
 const pieStatusData = computed(() => {
   const surface = chartColor('--surface') || '#ffffff'
-  if (ehRebanho.value) {
-    const ativos = animalsList.value.filter((a) => (a.status || 'active') === 'active').length
-    const inativos = animalsList.value.filter((a) => a.status === 'inactive').length
-    const vendidos = animalsList.value.filter((a) => a.status === 'sold').length
-    const falecidos = animalsList.value.filter((a) => a.status === 'deceased').length
+  if (ehGrupo.value) {
+    const lista = animaisNoEscopo.value
+    const ativos = lista.filter((a) => (a.status || 'active') === 'active').length
+    const inativos = lista.filter((a) => a.status === 'inactive').length
+    const vendidos = lista.filter((a) => a.status === 'sold').length
+    const falecidos = lista.filter((a) => a.status === 'deceased').length
     return {
       labels: ['Ativos', 'Inativos', 'Vendidos', 'Falecidos'],
       datasets: [
@@ -525,13 +671,23 @@ const pieOptions = computed(() => ({
 /* ---------- Resumo em Texto ---------- */
 const textoRelatorio = computed(() => {
   const emitidoEm = new Date().toLocaleString('pt-BR')
-  if (ehRebanho.value) {
-    const ativos = animalsList.value.filter((a) => (a.status || 'active') === 'active').length
+  if (ehGrupo.value) {
+    const lista = animaisNoEscopo.value
+    const ativos = lista.filter((a) => (a.status || 'active') === 'active').length
+    const cabecalho = ehEstabulo.value && estabuloSelecionado.value
+      ? `L.S MANAGEMENT — RELATÓRIO DO ESTÁBULO: ${estabuloSelecionado.value.name || `Estábulo ${estabuloSelecionado.value.id}`}`
+      : `L.S MANAGEMENT — RELATÓRIO CONSOLIDADO DO REBANHO`
+    const linhasExtra = ehEstabulo.value && estabuloSelecionado.value
+      ? [
+        `INSTALAÇÃO: ${estabuloSelecionado.value.description || 'Manejo geral'} | Capacidade: ${estabuloSelecionado.value.max_animals || '—'} cabeças | Área: ${estabuloSelecionado.value.area ? `${fmt(estabuloSelecionado.value.area)} m²` : '—'}`,
+      ]
+      : []
     return [
-      `L.S MANAGEMENT — RELATÓRIO CONSOLIDADO DO REBANHO`,
+      cabecalho,
       `Emitido em: ${emitidoEm}`,
       `--------------------------------------------------`,
-      `REBANHO: ${animalsList.value.length} animais cadastrados (${ativos} ativos)`,
+      ...linhasExtra,
+      `ANIMAIS: ${lista.length} animal(is) no escopo (${ativos} ativos)`,
       `ORDENHA: ${milkHistory.value.length} coletas | Total: ${fmt(totalLitros.value)} L | Média: ${fmt(mediaLitros.value)} L/ordenha`,
       `SANIDADE: ${vaccineHistory.value.length} vacinações (${resumoSanitario.value.emDia} em dia, ${resumoSanitario.value.proximas} próximos 7 dias, ${resumoSanitario.value.atrasadas} atrasadas)`,
       `PESAGENS: ${weightHistory.value.length} registros de peso`,
@@ -625,7 +781,7 @@ function gerarHtmlRelatorioVisual() {
       ${a ? `<span style="padding:5px 12px;border-radius:999px;background:#eaf2ec;color:#2f6b46;font-size:12px;font-weight:700;">${escaparHtml(rotuloSituacao(a.status))}</span>` : ''}
     </header>
     <section class="kpis">
-      <div class="kpi"><small>${ehRebanho.value ? 'Pesagens' : 'Último peso'}</small><strong>${ehRebanho.value ? weightHistory.value.length : `${weightLabel.value} kg`}</strong></div>
+      <div class="kpi"><small>${ehGrupo.value ? 'Pesagens' : 'Último peso'}</small><strong>${ehGrupo.value ? weightHistory.value.length : `${weightLabel.value} kg`}</strong></div>
       <div class="kpi"><small>Produção leite</small><strong>${fmt(totalLitros.value)} L</strong></div>
       <div class="kpi"><small>Vacinações</small><strong>${vaccineCount.value}</strong></div>
       <div class="kpi"><small>Veterinário</small><strong>${vetHistory.value.length}</strong></div>
@@ -681,6 +837,194 @@ function exportarFormato(formato) {
     toast.sucesso('Resumo textual baixado em .txt.')
   }
   showExportModal.value = false
+}
+
+/* ---------- Exportação de Estábulos ---------- */
+function textoEstabulosExport() {
+  const emitidoEm = new Date().toLocaleString('pt-BR')
+  const blocos = estabulosParaExportar.value.map((q) => {
+    const animais = animaisDoEstabulo(q.id)
+    const ocupacao = q.max_animals ? `${animais.length}/${q.max_animals} cabeças` : `${animais.length} cabeças`
+    const area = q.area ? `${fmt(q.area)} m²` : 'Não informada'
+    const listaAnimais = animais.length
+      ? animais.map((a) => `   - #${a.register_number} ${a.name || 'Sem nome'} | ${nomeRaca(a.breed)} | ${rotuloSituacao(a.status)} | ECC ${Number(a.score || 0).toFixed(1)}`).join('\n')
+      : '   - Nenhum animal alocado no momento.'
+    return [
+      `ESTÁBULO: ${q.name || `Estábulo ${q.id}`}`,
+      `Propósito: ${q.description || 'Manejo geral'} | Ocupação: ${ocupacao} | Área: ${area}`,
+      `Animais alocados:`,
+      listaAnimais,
+    ].join('\n')
+  })
+
+  return [
+    `L.S MANAGEMENT — RELATÓRIO DE ESTÁBULOS`,
+    `Emitido em: ${emitidoEm}`,
+    `Total de estábulos: ${estabulosParaExportar.value.length} | Animais alocados: ${totalAnimaisEstabulosExport.value} | Capacidade total: ${capacidadeTotalEstabulosExport.value} cabeças`,
+    `==================================================`,
+    ...blocos,
+  ].join('\n\n')
+}
+
+function gerarHtmlEstabulos() {
+  const emitidoEm = new Date().toLocaleString('pt-BR')
+  const secoes = estabulosParaExportar.value.map((q) => {
+    const animais = animaisDoEstabulo(q.id)
+    const cap = Number(q.max_animals) || 0
+    const pct = cap > 0 ? Math.min(100, Math.round((animais.length / cap) * 100)) : 0
+    const linhas = animais.length
+      ? animais.map((a) => `
+        <tr>
+          <td>#${escaparHtml(a.register_number)}</td>
+          <td><strong>${escaparHtml(a.name || 'Sem nome')}</strong></td>
+          <td>${escaparHtml(nomeRaca(a.breed))}</td>
+          <td>${escaparHtml(rotuloSituacao(a.status))}</td>
+          <td>${Number(a.score || 0).toFixed(1)}</td>
+        </tr>`).join('')
+      : '<tr><td colspan="5" style="color:#667067;">Nenhum animal alocado neste estábulo.</td></tr>'
+
+    return `
+      <section class="stable-block">
+        <div class="stable-head">
+          <div>
+            <h2>${escaparHtml(q.name || `Estábulo ${q.id}`)}</h2>
+            <p>${escaparHtml(q.description || 'Manejo geral')} · Área: ${q.area ? `${fmt(q.area)} m²` : 'Não informada'}</p>
+          </div>
+          <span class="pill">${animais.length} / ${cap || '—'} cabeças${cap ? ` (${pct}%)` : ''}</span>
+        </div>
+        <table>
+          <thead><tr><th>Brinco</th><th>Animal</th><th>Raça</th><th>Situação</th><th>ECC</th></tr></thead>
+          <tbody>${linhas}</tbody>
+        </table>
+      </section>`
+  }).join('')
+
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Relatório de Estábulos — L.S Management</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1a1c19; background: #f5f6f4; margin: 0; padding: 28px; line-height: 1.5; }
+    .doc { max-width: 860px; margin: 0 auto; background: #fff; border: 1px solid #dfe3dd; border-radius: 14px; padding: 34px 38px; }
+    .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #2f6b46; padding-bottom: 16px; margin-bottom: 22px; }
+    .brand { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #2f6b46; }
+    h1 { margin: 4px 0 0; font-size: 22px; }
+    .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 24px; }
+    .kpi { padding: 12px 14px; border: 1px solid #e4e7e2; border-radius: 10px; background: #fafbf9; }
+    .kpi small { display: block; font-size: 11px; color: #5f675f; text-transform: uppercase; font-weight: 600; }
+    .kpi strong { display: block; margin-top: 4px; font-size: 18px; color: #1a1c19; }
+    .stable-block { margin-bottom: 22px; border: 1px solid #e4e7e2; border-radius: 10px; overflow: hidden; }
+    .stable-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; background: #f4f7f4; border-bottom: 1px solid #e4e7e2; }
+    .stable-head h2 { margin: 0; font-size: 15px; color: #1f4d31; }
+    .stable-head p { margin: 2px 0 0; font-size: 12px; color: #5f675f; }
+    .pill { padding: 4px 10px; border-radius: 999px; background: #e6f2eb; color: #1f4d31; font-size: 12px; font-weight: 700; white-space: nowrap; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #edf0ec; }
+    th { background: #fafbf9; font-size: 11px; text-transform: uppercase; color: #4e564f; }
+    .foot { margin-top: 24px; padding-top: 12px; border-top: 1px solid #e4e7e2; font-size: 11px; color: #667067; display: flex; justify-content: space-between; }
+    @media print { body { background: #fff; padding: 0; } .doc { border: 0; padding: 0; } }
+  </style>
+</head>
+<body>
+  <article class="doc">
+    <header class="head">
+      <div>
+        <div class="brand">L.S Management · Estrutura da Fazenda</div>
+        <h1>Relatório de Estábulos</h1>
+        <p style="margin:4px 0 0;color:#667067;font-size:13px;">Emitido em ${escaparHtml(emitidoEm)}</p>
+      </div>
+    </header>
+    <section class="kpis">
+      <div class="kpi"><small>Estábulos no recorte</small><strong>${estabulosParaExportar.value.length}</strong></div>
+      <div class="kpi"><small>Animais alocados</small><strong>${totalAnimaisEstabulosExport.value}</strong></div>
+      <div class="kpi"><small>Capacidade total</small><strong>${capacidadeTotalEstabulosExport.value} cabeças</strong></div>
+    </section>
+    ${secoes}
+    <footer class="foot">
+      <span>L.S Management — Relatório de Estábulos</span>
+      <span>${estabulosParaExportar.value.length} estábulo(s)</span>
+    </footer>
+  </article>
+</body>
+</html>`
+}
+
+function exportarEstabulos(formato) {
+  if (!estabulosParaExportar.value.length) return
+  const sufixo = selectedStableExportId.value === 'todos'
+    ? 'todos'
+    : (estabulosParaExportar.value[0]?.name || `estabulo-${selectedStableExportId.value}`).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 35)
+
+  if (formato === 'pdf') {
+    const html = gerarHtmlEstabulos()
+    const win = window.open('', '_blank', 'width=940,height=740')
+    if (win) {
+      win.document.open()
+      win.document.write(html)
+      win.document.close()
+      win.focus()
+      setTimeout(() => { win.print() }, 250)
+      toast.sucesso('Relatório de estábulos aberto para salvar em PDF.')
+    } else {
+      toast.aviso('Pop-up bloqueado pelo navegador. Libere pop-ups para imprimir em PDF.')
+    }
+  } else if (formato === 'doc') {
+    const html = gerarHtmlEstabulos()
+    const doc = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">${html.replace(/^<!DOCTYPE html>\s*<html[^>]*>/i, '')}`
+    const url = URL.createObjectURL(new Blob([`\uFEFF${doc}`], { type: 'application/msword;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `estabulos-${sufixo}.doc`
+    link.click()
+    URL.revokeObjectURL(url)
+    toast.sucesso('Relatório de estábulos baixado em Word (.doc).')
+  } else if (formato === 'csv') {
+    const cel = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+    const linhas = [['Estábulo', 'Propósito', 'Capacidade', 'Área (m²)', 'Ocupação', 'Brinco', 'Animal', 'Raça', 'Situação', 'ECC']]
+    for (const q of estabulosParaExportar.value) {
+      const animais = animaisDoEstabulo(q.id)
+      const nomeEst = q.name || `Estábulo ${q.id}`
+      const prop = q.description || 'Manejo geral'
+      const cap = q.max_animals ?? ''
+      const area = q.area ?? ''
+      if (!animais.length) {
+        linhas.push([nomeEst, prop, cap, area, 0, '', 'Sem animais alocados', '', '', ''])
+      } else {
+        for (const a of animais) {
+          linhas.push([
+            nomeEst,
+            prop,
+            cap,
+            area,
+            animais.length,
+            a.register_number ?? '',
+            a.name || 'Sem nome',
+            nomeRaca(a.breed),
+            rotuloSituacao(a.status),
+            Number(a.score || 0).toFixed(1),
+          ])
+        }
+      }
+    }
+    const csv = `\uFEFF${linhas.map((l) => l.map(cel).join(';')).join('\r\n')}`
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `estabulos-${sufixo}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+    toast.sucesso('Planilha de estábulos exportada em CSV.')
+  } else if (formato === 'txt') {
+    const url = URL.createObjectURL(new Blob([`\uFEFF${textoEstabulosExport()}`], { type: 'text/plain;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `estabulos-${sufixo}.txt`
+    link.click()
+    URL.revokeObjectURL(url)
+    toast.sucesso('Resumo de estábulos baixado em .txt.')
+  }
+  showStablesExportModal.value = false
 }
 
 /* ---------- Gráfico de evolução de peso (Chart.js) ---------- */
@@ -804,12 +1148,16 @@ const listaDaResposta = (data) => {
 
 onMounted(async () => {
   try {
-    const [animalsRes, breedsRes] = await Promise.all([
+    const [animalsRes, breedsRes, quadrantsRes, movementsRes] = await Promise.all([
       api.get('animals/'),
       api.get('breeds/').catch(() => ({ data: [] })),
+      api.getQuadrants().catch(() => ({ data: [] })),
+      api.get('animal_movements/').catch(() => ({ data: [] })),
     ])
     animalsList.value = listaDaResposta(animalsRes.data)
     breedsList.value = listaDaResposta(breedsRes.data)
+    quadrantsList.value = listaDaResposta(quadrantsRes.data)
+    movementsList.value = listaDaResposta(movementsRes.data)
   } catch (error) {
     console.error('Erro ao alimentar dropdown de relatórios:', error)
   }
@@ -820,7 +1168,7 @@ const handleSelectionChange = async () => {
   loading.value = true
 
   try {
-    if (selectedAnimalId.value === 'all') {
+    if (selectedAnimalId.value === 'all' || String(selectedAnimalId.value).startsWith('estabulo:')) {
       const [vaccinesRes, milkRes, weightRes, vetRes] = await Promise.all([
         api.getVaccinationsByAnimal(0),
         api.get('milk_production_history/'),
@@ -828,10 +1176,24 @@ const handleSelectionChange = async () => {
         api.getVeterinaryRecords().catch(() => ({ data: [] })),
       ])
 
-      vaccineHistory.value = listaDaResposta(vaccinesRes.data)
-      milkHistory.value = listaDaResposta(milkRes.data)
-      weightHistory.value = listaDaResposta(weightRes.data)
-      vetHistory.value = listaDaResposta(vetRes.data)
+      const todasVacinas = listaDaResposta(vaccinesRes.data)
+      const todasOrdenhas = listaDaResposta(milkRes.data)
+      const todasPesagens = listaDaResposta(weightRes.data)
+      const todosVets = listaDaResposta(vetRes.data)
+
+      if (String(selectedAnimalId.value).startsWith('estabulo:')) {
+        const idsEscopo = new Set(animaisNoEscopo.value.map((a) => String(a.id)))
+        const pertence = (reg) => idsEscopo.has(String(idRelacao(reg.animal ?? reg.animal_id)))
+        vaccineHistory.value = todasVacinas.filter(pertence)
+        milkHistory.value = todasOrdenhas.filter(pertence)
+        weightHistory.value = todasPesagens.filter(pertence)
+        vetHistory.value = todosVets.filter(pertence)
+      } else {
+        vaccineHistory.value = todasVacinas
+        milkHistory.value = todasOrdenhas
+        weightHistory.value = todasPesagens
+        vetHistory.value = todosVets
+      }
 
       weightLabel.value = '0.00'
       vaccineCount.value = String(vaccineHistory.value.length)
@@ -906,7 +1268,7 @@ const handleSelectionChange = async () => {
 .relatorio-kpi {
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 14px;
   padding: 16px 18px;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
@@ -914,12 +1276,20 @@ const handleSelectionChange = async () => {
   box-shadow: var(--shadow-card);
 }
 
+.relatorio-kpi > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
 .relatorio-kpi__icon {
-  display: grid;
-  width: 42px;
-  height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
   flex: none;
-  place-items: center;
   border-radius: 12px;
 }
 
@@ -928,9 +1298,29 @@ const handleSelectionChange = async () => {
 .relatorio-kpi__icon--warn { background: var(--warn-soft); color: var(--warn); }
 .relatorio-kpi__icon--danger { background: var(--danger-soft); color: var(--danger); }
 
-.relatorio-kpi small { display: block; color: var(--text-3); font-size: var(--fs-xs); font-weight: 500; }
-.relatorio-kpi strong { display: block; margin-top: 2px; font-family: var(--font-mono); font-size: var(--fs-xl); font-weight: 600; color: var(--text); }
-.relatorio-kpi span { display: block; margin-top: 2px; color: var(--text-3); font-size: var(--fs-xs); }
+.relatorio-kpi > div small {
+  display: block;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.relatorio-kpi > div strong {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.relatorio-kpi > div span {
+  display: block;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+}
 
 .relatorio-pie-wrap {
   position: relative;
@@ -1008,7 +1398,25 @@ const handleSelectionChange = async () => {
 
 .relatorio-export-badge--pdf { background: var(--danger-soft); color: var(--danger); }
 .relatorio-export-badge--doc { background: var(--info-soft); color: var(--info); }
+.relatorio-export-badge--csv { background: var(--warn-soft); color: var(--warn); }
 .relatorio-export-badge--txt { background: var(--accent-soft); color: var(--accent); }
+
+.relatorio-stable-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+
+.relatorio-stable-summary strong {
+  color: var(--text);
+  font-family: var(--font-mono);
+}
 
 @media (max-width: 960px) {
   .relatorio-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

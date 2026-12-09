@@ -1,256 +1,109 @@
 # LS Management
 
-Plataforma web para gestão de rebanho bovino, com foco em controle sanitário, movimentações, alimentação, produção, peso e autenticação via JWT.
+Plataforma web para gestão de rebanho bovino leiteiro: cadastro de vacas e touros, reprodução e genealogia, sanidade e vacinação, movimentação entre estábulos, alimentação, produção de leite e pesagens. A autenticação usa JWT.
 
-## Visão Geral
+## Tecnologias
 
-O projeto está organizado em apps Django/DRF por domínio de negócio, o que facilita manter cada recurso isolado e evoluir a API sem perder clareza.
+| Camada | Stack |
+| --- | --- |
+| Backend | Django 6, Django REST Framework, SimpleJWT, django-cors-headers, Google GenAI (Gemini) |
+| Banco | PostgreSQL (via `.env`) ou SQLite (padrão, sem configuração) |
+| Frontend | Vue 3, Vite, Vue Router, Axios, Chart.js |
 
-### Tecnologias
+## Como executar
 
-- Django
-- Django REST Framework
-- Simple JWT
-- SQLite
-- CORS Headers
-
-## Como Executar
-
-### 1. Entrar no backend
+### Backend
 
 ```powershell
 cd backend
-```
-
-### 2. Ativar o ambiente virtual
-
-```powershell
+python -m venv venv
 .\venv\Scripts\Activate.ps1
-```
-
-Se preferir usar o executável diretamente, também funciona:
-
-```powershell
-.\venv\Scripts\python.exe --version
-```
-
-### 3. Instalar dependências
-
-```powershell
 pip install -r requirements.txt
-```
-
-### 4. Aplicar migrações
-
-```powershell
+copy .env.example .env      # e preencha (banco, DJANGO_SECRET_KEY, API_KEY)
 python manage.py migrate
-```
-
-### 5. Subir o servidor
-
-```powershell
+python manage.py createsuperuser
 python manage.py runserver
 ```
 
-### 6. Carregar dados de demonstração
+Sem `DB_ENGINE` no `.env`, o Django usa `backend/db.sqlite3`.
 
-Para preencher o banco local com dados variados de teste, execute:
+### Frontend
 
 ```powershell
-python manage.py shell -c "exec(open('scripts/seed_demo_data.py', encoding='utf-8').read())"
+cd frontend
+npm ci
+npm run dev
 ```
 
-O script é idempotente para os registros de demonstração e cria os usuários
-`admin`/`admin` e `operador_demo`/`operador123`, além de animais, estábulos,
-movimentações, reprodução, vacinação, saúde, alimentação e produção.
+O frontend chama `http://127.0.0.1:8000` por padrão; para mudar, defina `VITE_API_URL` em `frontend/.env` (veja `frontend/.env.example`).
 
-## Autenticação
+### Testes
 
-O backend usa JWT. As rotas de autenticação ficam em `authentication/token/`.
+```powershell
+cd backend
+python manage.py test
+```
 
-### Rotas de autenticação
+Os testes ficam em [backend/apps/api/tests.py](backend/apps/api/tests.py) e cobrem autenticação, papéis, rotas usadas pelo frontend, CRUD de animais e filtros.
 
-| Método | Rota | Descrição |
+## Configuração (`backend/.env`)
+
+| Variável | Padrão | Descrição |
 | --- | --- | --- |
-| POST | `/authentication/token/` | Gera access e refresh token |
-| POST | `/authentication/token/refresh/` | Renova o access token |
-| POST | `/authentication/token/verify/` | Valida um token |
+| `DB_ENGINE`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | SQLite | conexão com o banco |
+| `DJANGO_SECRET_KEY` | chave de desenvolvimento | **obrigatória** quando `DJANGO_DEBUG=False` |
+| `DJANGO_DEBUG` | `True` | use `False` em servidor |
+| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | separados por vírgula |
+| `CORS_ALLOWED_ORIGINS` | `localhost:5173`, `127.0.0.1:5173`, `localhost:8080` | origens do frontend |
+| `CORS_ALLOW_ALL_ORIGINS` | `False` | libera qualquer origem (evite) |
+| `API_KEY` | — | chave do Gemini (validação genealógica) |
 
-## Rotas da API
+## Autenticação e papéis
 
-As rotas abaixo estão definidas em [backend/core/urls.py](backend/core/urls.py).
+- Login em `POST /api/token/` (ou `/authentication/token/`), que devolve `access`, `refresh` e o `papel` do usuário.
+- Toda a API exige `Authorization: Bearer <token>`.
+- Papéis são grupos do Django: **Administrador** e **Operador** (criados por migration). O cadastro de usuários (`/users/`) é restrito ao Administrador.
 
-### Admin
+## API
 
-| Método | Rota |
-| --- | --- |
-| GET | `/admin/` |
+Documentação completa das rotas em [docs/api.md](docs/api.md).
 
-### Especies
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/species/` |
-| GET, PUT, PATCH, DELETE | `/species/<int:pk>` |
-
-### Quadrants
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/quadrants/` |
-| GET, PUT, PATCH, DELETE | `/quadrants/<int:pk>` |
-
-### Purpose Types
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/purpose_types/` |
-| GET, PUT, PATCH, DELETE | `/purpose_types/<int:pk>` |
-
-### Animals
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/animals/` |
-| GET, PUT, PATCH, DELETE | `/animals/<int:pk>` |
-
-### Breeds
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/breeds/` |
-| GET, PUT, PATCH, DELETE | `/breeds/<int:pk>` |
-
-### Weight History
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/weight_history/` |
-| GET, PUT, PATCH, DELETE | `/weight_history/<int:pk>` |
-
-### Milk Production History
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/milk_production_history/` |
-| GET, PUT, PATCH, DELETE | `/milk_production_history/<int:pk>` |
-
-### Vaccines
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/vaccines/` |
-| GET, PUT, PATCH, DELETE | `/vaccines/<int:pk>` |
-
-### Vaccination Plans
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/vaccination_plans/` |
-| GET, PUT, PATCH, DELETE | `/vaccination_plans/<int:pk>` |
-
-### Vaccinations
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/vaccinations/` |
-| GET, PUT, PATCH, DELETE | `/vaccinations/<int:pk>` |
-
-### Foods
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/foods/` |
-| GET, PUT, PATCH, DELETE | `/foods/<int:pk>` |
-
-### Feedings
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/feedings/` |
-| GET, PUT, PATCH, DELETE | `/feedings/<int:pk>` |
-
-### Feeding Plans
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/feeding_plans/` |
-| GET, PUT, PATCH, DELETE | `/feeding_plans/<int:pk>` |
-
-### Movement Types
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/movement_types/` |
-| GET, PUT, PATCH, DELETE | `/movement_types/<int:pk>` |
-
-### Animal Movements
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/animal_movements/` |
-| GET, PUT, PATCH, DELETE | `/animal_movements/<int:pk>` |
-
-### Animal Health
-
-| Método | Rota |
-| --- | --- |
-| GET, POST | `/animal_health/` |
-| GET, PUT, PATCH, DELETE | `/animal_health/<int:pk>` |
-
-## Documentação da API
-
-A documentação completa das rotas, autenticação e exemplos de respostas está em [docs/api.md](docs/api.md).
-
-## Frontend
-
-A interface é um app Vue 3 + Vite em [frontend/](frontend). O mapa das pastas está em [frontend/README.md](frontend/README.md).
-
-## Estrutura do Projeto
+## Estrutura do projeto
 
 ```
 LS_Management/
-├── docs/                  documentação da API
-├── frontend/              app Vue (ver frontend/README.md)
+├── docs/                     documentação da API e pendências
+├── frontend/                 app Vue (ver frontend/README.md)
 └── backend/
     ├── manage.py
     ├── requirements.txt
-    ├── core/              settings, urls, wsgi/asgi e permissões compartilhadas
-    ├── apps/              apps Django agrupados em módulos por área
-    │   ├── accounts/      authentication                                  (contas)
-    │   ├── herd/          animals, species, breeds, purpose_types, quadrants  (rebanho)
-    │   ├── production/    weight_history, milk_production_history         (produção)
-    │   ├── health/        vaccines, vaccination_plans, vaccinations, animal_health, animal_biometrics*  (sanidade)
-    │   ├── nutrition/     foods, feedings, feeding_plans                  (alimentação)
-    │   ├── movements/     movement_types, animal_movements                (movimentação)
-    │   ├── operations/    tasks, notifications                            (operação)
-    │   └── reports/       statistics_api*                                 (relatórios)
-    ├── integrations/
-    │   └── gemini_api/    cliente da API do Gemini
-    └── scripts/           scripts avulsos de carga de dados de teste
+    ├── .env.example          modelo de configuração
+    ├── core/                 settings, urls, wsgi/asgi e permissões (papéis)
+    ├── apps/
+    │   ├── api/              camada REST única: serializers, viewsets, rotas e testes
+    │   ├── accounts/         authentication: login JWT, usuários e papéis
+    │   ├── herd/             breeds, quadrants, cattle (Cow, Bull, CattleClass)
+    │   ├── reproduction/     inseminações, partos e ocorrências de parto
+    │   ├── health/           vaccines, vaccination_groups, vaccination_plans, vaccinations, animal_health
+    │   ├── nutrition/        foods, feedings, feeding_plans
+    │   ├── movements/        movement_types, animal_movements
+    │   ├── production/       weight_history, milk_production_history
+    │   └── importacao/       importação/exportação de planilhas XLSX (vacas e ordenhas)
+    └── integrations/
+        └── gemini_api/       validação genealógica por IA (consanguinidade)
 ```
 
-\* existem, mas não estão no `INSTALLED_APPS`.
+### Como o backend está organizado
 
-Cada módulo e cada app seguem a mesma anatomia:
+- **Modelos ficam nos apps de domínio** (`apps/<modulo>/<app>/models.py`, mais `admin.py` e `migrations/`).
+- **A API fica toda em `apps/api`**: um `ModelViewSet` por modelo, registrado no router de [apps/api/urls.py](backend/apps/api/urls.py). Não crie `views.py`/`urls.py` dentro dos apps de domínio.
+- O rótulo de cada app nas migrations e tabelas é só o nome final (ex.: `cattle`), então agrupar em módulos não mexe no banco.
+- Imports usam o caminho completo: `from apps.herd.cattle.models import Cow`.
+- Rotas: [core/urls.py](backend/core/urls.py) inclui `apps.api.urls`, `apps.accounts.urls`, `apps.importacao.urls` e a rota de IA.
 
-```
-apps/<modulo>/
-├── __init__.py          o que o módulo cobre
-├── urls.py              prefixos dos apps do módulo (species/, animals/...)
-└── <app>/
-    ├── apps.py          configuração do app (name = 'apps.<modulo>.<app>')
-    ├── models.py        tabelas
-    ├── serializers.py   entrada/saída da API
-    ├── views.py         endpoints
-    ├── urls.py          rotas do app
-    ├── admin.py         registro no /admin, quando houver
-    └── migrations/
-```
+### Criando um recurso novo
 
-- Cada app continua sendo um app Django independente: o rótulo usado nas migrations e nas tabelas é só o nome final (ex.: `animals`), então agrupar em módulos não mexe no banco.
-- Imports usam sempre o caminho completo, inclusive dentro do próprio app: `from apps.herd.animals.models import Animal`.
-- Rotas em três níveis: [core/urls.py](backend/core/urls.py) liga os módulos → `apps/<modulo>/urls.py` define o prefixo de cada app → `apps/<modulo>/<app>/urls.py` define as rotas.
-- Para criar um app novo: coloque-o no módulo da área, com `name = 'apps.<modulo>.<app>'` no `apps.py`; registre no `INSTALLED_APPS` e no `urls.py` do módulo.
-- [core/settings.py](backend/core/settings.py) tem primeiro a configuração do Django e, no fim, a das bibliotecas (DRF e CORS).
-- A autenticação JWT está concentrada no fluxo de `authentication/token/`.
+1. Crie o app no módulo da área com `name = 'apps.<modulo>.<app>'` no `apps.py` e registre em `INSTALLED_APPS`.
+2. Escreva o modelo e rode `python manage.py makemigrations`.
+3. Adicione serializer em `apps/api/serializers.py`, viewset em `apps/api/views.py` e registre no router em `apps/api/urls.py`.
+4. Inclua a rota na lista de `RotasTests` em `apps/api/tests.py`.
