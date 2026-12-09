@@ -11,7 +11,14 @@
   Uso: <AppIcon name="animal" /> ou <AppIcon name="trash" :size="14" />
 -->
 <template>
+  <i
+    v-if="customIconUrl"
+    class="app-icon-mask"
+    :style="customIconStyle"
+    aria-hidden="true"
+  ></i>
   <svg
+    v-else
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -36,11 +43,45 @@
 
 <script setup>
 import { computed } from 'vue';
+import iconEquilibrio from '@/assets/images/equilibrio.png';
+import iconLeite from '@/assets/images/leite.png';
+import iconVacina from '@/assets/images/vacina.png';
+import iconCuidadoAnimal from '@/assets/images/cuidado-animal (1).png';
+import iconInseminacao from '@/assets/images/inseminacao.png';
+import iconUltrassom from '@/assets/images/ultrassom.png';
+
+// Altere para false para voltar instantaneamente aos ícones SVG originais.
+const USE_CUSTOM_PNG_ICONS = true;
+
+const CUSTOM_PNG_ICONS = {
+  scale: iconEquilibrio,
+  milk: iconLeite,
+  syringe: iconVacina,
+  stethoscope: iconCuidadoAnimal,
+  dna: iconInseminacao,
+  ultrasound: iconUltrassom,
+};
 
 const props = defineProps({
   name: { type: String, required: true },
   size: { type: [Number, String], default: 16 },
   strokeWidth: { type: [Number, String], default: 1.6 },
+});
+
+const customIconUrl = computed(() =>
+  USE_CUSTOM_PNG_ICONS ? (CUSTOM_PNG_ICONS[props.name] || null) : null
+);
+
+const customIconStyle = computed(() => {
+  if (!customIconUrl.value) return {};
+  const px = `${Number(props.size) || 16}px`;
+  const url = `url("${customIconUrl.value}")`;
+  return {
+    width: px,
+    height: px,
+    maskImage: url,
+    WebkitMaskImage: url,
+  };
 });
 
 // Cada ícone é [ lista de paths, lista de círculos ].
@@ -165,3 +206,18 @@ const entry = computed(() => ICONS[props.name] || ICONS.info);
 const paths = computed(() => entry.value[0] || []);
 const circles = computed(() => entry.value[1] || []);
 </script>
+
+<style scoped>
+.app-icon-mask {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  background-color: currentColor;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+}
+</style>

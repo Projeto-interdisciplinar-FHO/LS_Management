@@ -648,7 +648,7 @@ const tarefasHoje = computed(() => [
   },
   {
     id: 'diagnosticos',
-    icone: 'clipboard',
+    icone: 'ultrasound',
     tom: 'warn',
     titulo: 'Diagnósticos de prenhez pendentes',
     total: diagnosticosAtrasados.value.length,
