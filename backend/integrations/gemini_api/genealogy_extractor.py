@@ -17,6 +17,22 @@ class GenealogyExtractor:
     """
 
     MAX_GENERATIONS = 3  # Pais (1ª), Avós (2ª), Bisavós (3ª)
+    CAMPOS_GENEALOGIA = (
+        ("brinco_pai", "Pai", 1),
+        ("brinco_mae", "Mãe", 1),
+        ("brinco_avo_paterno", "Avô paterno", 2),
+        ("brinco_avo_paterna", "Avó paterna", 2),
+        ("brinco_avo_materno", "Avô materno", 2),
+        ("brinco_avo_materna", "Avó materna", 2),
+        ("brinco_bisavo_pai_avo_paterno", "Bisavô paterno do avô paterno", 3),
+        ("brinco_bisavo_mae_avo_paterno", "Bisavó paterna do avô paterno", 3),
+        ("brinco_bisavo_pai_avo_paterna", "Bisavô paterno da avó paterna", 3),
+        ("brinco_bisavo_mae_avo_paterna", "Bisavó paterna da avó paterna", 3),
+        ("brinco_bisavo_pai_avo_materno", "Bisavô paterno do avô materno", 3),
+        ("brinco_bisavo_mae_avo_materno", "Bisavó paterna do avô materno", 3),
+        ("brinco_bisavo_pai_avo_materna", "Bisavô paterno da avó materna", 3),
+        ("brinco_bisavo_mae_avo_materna", "Bisavó paterna da avó materna", 3),
+    )
 
     def __init__(self, db_connection=None):
         self.connection = db_connection or connection
@@ -43,8 +59,15 @@ class GenealogyExtractor:
         dados_femea = self._montar_dados_vaca_orm(cow_obj, id_femea)
         dados_macho = self._montar_dados_touro_orm(bull_obj, id_macho)
 
-        # Checagem determinística de parentesco direto (Ex: o touro candidato é o pai/avô da vaca?)
         parentesco_direto = self._verificar_parentesco_direto(dados_femea, id_macho)
+        parentesco_por_brinco = self._verificar_ancestrais_comuns(dados_femea, dados_macho)
+        if parentesco_por_brinco:
+            if parentesco_direto:
+                parentesco_por_brinco["descricao"] = (
+                    f"{parentesco_direto['descricao']} "
+                    f"{parentesco_por_brinco['descricao']}"
+                )
+            parentesco_direto = parentesco_por_brinco
 
         return {
             "femea": dados_femea,
@@ -59,13 +82,16 @@ class GenealogyExtractor:
                 "id": id_femea,
                 "nome": f"Vaca #{id_femea}",
                 "status_banco": "Registro não localizado na tabela cows",
-                "arvore": {"pai": None, "mae": None}
+                "arvore": {"pai": None, "mae": None},
+                "ancestrais": [],
+                "genealogia_completa": False,
             }
 
         score_ecc = float(cow_obj.score) if cow_obj.score is not None else None
         data_nascimento = str(cow_obj.birth.date) if cow_obj.birth and cow_obj.birth.date else None
         peso_nascimento = float(cow_obj.birth.weight) if cow_obj.birth and cow_obj.birth.weight else None
         raca_nome = cow_obj.breed.name if cow_obj.breed else "Não informada"
+        genealogia = self._extrair_ancestrais_registrados(cow_obj)
 
         arvore = {
             "pai": self._buscar_pai_vaca_orm(cow_obj, nivel=1),
@@ -82,7 +108,9 @@ class GenealogyExtractor:
             "escore_ecc": score_ecc,
             "data_nascimento": data_nascimento,
             "peso_nascimento": peso_nascimento,
-            "arvore": arvore
+            "arvore": arvore,
+            "ancestrais": genealogia,
+            "genealogia_completa": len(genealogia) == len(self.CAMPOS_GENEALOGIA)
         }
 
     def _buscar_pai_vaca_orm(self, cow_obj, nivel: int) -> Optional[Dict[str, Any]]:
@@ -142,10 +170,13 @@ class GenealogyExtractor:
                 "id": id_macho,
                 "nome": f"Touro #{id_macho}",
                 "status_banco": "Registro não localizado na tabela bulls",
-                "arvore": {"pai": None, "mae": None}
+                "arvore": {"pai": None, "mae": None},
+                "ancestrais": [],
+                "genealogia_completa": False,
             }
 
         raca_nome = bull_obj.breed.name if bull_obj.breed else "Não informada"
+        genealogia = self._extrair_ancestrais_registrados(bull_obj)
 
         filhas_conhecidas = []
         try:
@@ -162,7 +193,88 @@ class GenealogyExtractor:
             "raca": raca_nome,
             "ativo": bull_obj.active,
             "filhas_no_rebanho": filhas_conhecidas,
-            "arvore": {"pai": None, "mae": None}
+            "arvore": {"pai": None, "mae": None},
+            "ancestrais": genealogia,
+            "genealogia_completa": len(genealogia) == len(self.CAMPOS_GENEALOGIA)
+        }
+
+    def _extrair_ancestrais_registrados(self, animal) -> list:
+        return [
+            {
+                "brinco": getattr(animal, campo),
+                "nome": f"Brinco #{getattr(animal, campo)}",
+                "parentesco": parentesco,
+                "geracao": geracao,
+            }
+            for campo, parentesco, geracao in self.CAMPOS_GENEALOGIA
+            if getattr(animal, campo) is not None
+        ]
+
+    def _verificar_ancestrais_comuns(
+        self,
+        dados_femea: Dict[str, Any],
+        dados_macho: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        ancestrais_femea = dados_femea.get("ancestrais", [])
+        ancestrais_macho = dados_macho.get("ancestrais", [])
+        brincos_macho = {ancestral["brinco"] for ancestral in ancestrais_macho}
+        brinco_touro = dados_macho.get("numero_registro")
+        brinco_vaca = dados_femea.get("numero_registro")
+
+        correspondencias = [
+            {
+                "id": ancestral_femea["brinco"],
+                "nome": ancestral_femea["nome"],
+                "parentesco_na_femea": ancestral_femea["parentesco"],
+                "parentesco_no_macho": next(
+                    ancestral["parentesco"]
+                    for ancestral in ancestrais_macho
+                    if ancestral["brinco"] == ancestral_femea["brinco"]
+                ),
+                "geracao": ancestral_femea["geracao"],
+            }
+            for ancestral_femea in ancestrais_femea
+            if ancestral_femea["brinco"] in brincos_macho
+        ]
+
+        if brinco_touro is not None:
+            correspondencias.extend(
+                {
+                    "id": ancestral["brinco"],
+                    "nome": ancestral["nome"],
+                    "parentesco_na_femea": ancestral["parentesco"],
+                    "parentesco_no_macho": "O próprio reprodutor",
+                    "geracao": ancestral["geracao"],
+                }
+                for ancestral in ancestrais_femea
+                if ancestral["brinco"] == brinco_touro
+            )
+        if brinco_vaca is not None:
+            correspondencias.extend(
+                {
+                    "id": ancestral["brinco"],
+                    "nome": ancestral["nome"],
+                    "parentesco_na_femea": "A própria matriz",
+                    "parentesco_no_macho": ancestral["parentesco"],
+                    "geracao": ancestral["geracao"],
+                }
+                for ancestral in ancestrais_macho
+                if ancestral["brinco"] == brinco_vaca
+            )
+
+        if not correspondencias:
+            return None
+
+        menor_geracao = min(item["geracao"] for item in correspondencias)
+        return {
+            "grau": menor_geracao,
+            "tipo": "ANCESTRAL_COMUM",
+            "ancestrais_comuns": correspondencias,
+            "descricao": (
+                "Foi detectado ancestral em comum nos dados genealógicos: "
+                + ", ".join(sorted({item["nome"] for item in correspondencias}))
+                + "."
+            ),
         }
 
     def _verificar_parentesco_direto(self, dados_femea: Dict[str, Any], id_macho: int) -> Optional[Dict[str, Any]]:
