@@ -72,6 +72,9 @@ class ReproductionPromptBuilder:
             "5. Avalie o Escore (ECC/Score) da vaca (escore_ecc): comente a adequação para inseminação e o status reprodutivo.\n"
             "6. Analise toda a genealogia disponível, mesmo que esteja incompleta. Não invente ancestrais ausentes; "
             "considere apenas vínculos identificáveis nos dados enviados.\n\n"
+            "7. Gere sempre a análise zootécnica complementar, tanto para cruzamentos aprovados quanto reprovados. "
+            "Não interrompa o parecer por causa de consanguinidade: explique também a condição corporal, o status reprodutivo "
+            "e a raça com base nos dados fornecidos. Se algum dado não estiver disponível, informe essa limitação sem inventá-lo.\n\n"
             "FORMATO OBRIGATÓRIO DE RESPOSTA:\n"
             "Responda EXCLUSIVAMENTE em formato JSON puro (sem marcação markdown externa extra se possível), contendo a seguinte estrutura:\n"
             "{\n"
@@ -88,7 +91,7 @@ class ReproductionPromptBuilder:
             '    }\n'
             '  ],\n'
             '  "analise_genealogica": "Explicação detalhada sobre a compatibilidade das linhagens e verificação de parentesco.",\n'
-            '  "analise_zootecnica_complementar": "Parecer sobre o ECC (score), raça e status reprodutivo da fêmea.",\n'
+            '  "analise_zootecnica_complementar": "Parecer técnico obrigatório, não vazio, sobre ECC, raça e status reprodutivo da fêmea, mesmo quando reprovado por consanguinidade.",\n'
             '  "veredito_final": "Conclusão objetiva e recomendação técnica para o produtor da Fazenda Colorado."\n'
             "}"
         )

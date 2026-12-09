@@ -192,6 +192,14 @@
                 <p>{{ resumoParecer }}</p>
               </div>
 
+              <div
+                v-if="analiseAtual.resultado.analise_zootecnica_complementar"
+                class="repro-summary-box"
+              >
+                <h3 class="repro-section-title">Análise zootécnica</h3>
+                <p>{{ analiseAtual.resultado.analise_zootecnica_complementar }}</p>
+              </div>
+
               <div class="repro-download-bar">
                 <div>
                   <strong>Ações pós-análise</strong>

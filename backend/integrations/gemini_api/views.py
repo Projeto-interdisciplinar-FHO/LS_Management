@@ -61,6 +61,9 @@ class ValidarGenealogiaIAView(APIView):
             return Response(
                 {
                     "erro": "É obrigatório fornecer a fêmea e o macho para validação.",
+                    "analise_zootecnica_complementar": (
+                        "A IA não gerou o parecer zootécnico porque faltam os IDs da fêmea e do macho."
+                    ),
                     "parametros_femea_aceitos": ["cow_id", "id_femea", "mother_id", "id_vaca"],
                     "parametros_macho_aceitos": ["bull_id", "id_macho", "father_id", "id_touro"],
                     "exemplo_get": "/api/reproducao/validar-genealogia/?cow_id=2&bull_id=1",
@@ -74,7 +77,12 @@ class ValidarGenealogiaIAView(APIView):
             id_macho_int = int(id_macho)
         except (ValueError, TypeError):
             return Response(
-                {"erro": "Os IDs devem ser numéricos inteiros."},
+                {
+                    "erro": "Os IDs devem ser numéricos inteiros.",
+                    "analise_zootecnica_complementar": (
+                        "A IA não gerou o parecer zootécnico porque os IDs informados são inválidos."
+                    ),
+                },
                 status=status.HTTP_400_BAD_REQUEST
             )
 
